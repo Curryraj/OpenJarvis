@@ -224,6 +224,64 @@ in an exemplar.
 The EV topic was chosen because it is far from Jaiydaan's actual research subjects — if the model
 ever parrots an exemplar figure into an unrelated answer, it is obvious rather than camouflaged.
 
+## Researcher had NO web access in the cockpit — fixed (2026-07-27)
+
+The prompt/few-shot work below was treating a symptom. Through the **server path** (cockpit, and
+anything hitting `POST /v1/managed-agents/{id}/messages`) the Researcher was never given
+`web_search` at all — so it could not search even when it wanted to, and answered from training
+memory with invented citations. **The CLI path (`jarvis agents ask`) was always fine**, which is why
+this hid for so long: every manual test used the CLI.
+
+**Root cause** — `_stream_managed_agent` in `server/agent_manager_routes.py`: for
+`agent_type == "deep_research"` it called `_build_deep_research_tools()`, which returns exactly
+`[knowledge_search, knowledge_sql, scan_chunks, think]`, and passed *only* those to
+`DeepResearchAgent`. The agent's own `config["tools"]` (`web_search`, `memory_search`, the browser
+tools) was never read on that branch — `_resolve_tool_specs` is only reached further down the
+generic path — and MCP/Playwright tools were dropped for the same reason. Meanwhile
+`DeepResearchAgent.run()` loads the override prompt telling it *"web_search is your PRIMARY tool;
+you do NOT have knowledge_search/knowledge_sql/scan_chunks"* — the exact inverse of what was bound.
+Evidence: 47 stored `agent_messages`, **every one with `tool_calls = NULL`**.
+
+**Fix** — new `_resolve_tool_instances()` (mirrors `_resolve_tool_specs`'s name handling but returns
+live instances, which is what agents owning their own loop require), merged with the knowledge tools
+plus MCP adapters. Bound toolset went **4 → 15**. Regression tests in
+`tests/server/test_deep_research_tools_wiring.py::TestResolveToolInstances`.
+
+**VERIFIED live through the server path** — `agent_learning_log` now records
+`tool_call → Calling web_search {"query": ...}` → `tool_result → web_search succeeded (2165 chars)`,
+and the answer cited a real source. First genuine tool call this agent has ever made.
+
+### ⚠️ Do NOT replay this agent's history into it
+
+While fixing the above I also passed the stored conversation into `DeepResearchAgent` so it would
+have conversational memory. **Measured effect: it stopped calling tools entirely.** Same query, only
+that variable changed:
+
+| History replayed | Tool call | Answer |
+|---|---|---|
+| 50 prior messages | ✗ none | identical canned "check the official source", 454 chars every time |
+| none | ✓ `web_search` | real figure, real URL |
+
+Because all 47 recorded assistant turns had answered *without* tools, replaying them demonstrated
+not-using-tools — **the same imitation failure as the fabricating few-shot exemplar documented
+below**, arriving through a different door. History injection was reverted; the reasoning is
+recorded in a comment at the call site. Re-introducing memory needs history that models the desired
+behaviour, not merely fewer messages — the 47 poisoned rows would have to be cleared first.
+
+### Remaining limitation: the 7b picks up the tool only when told to
+
+With the wiring fixed, tool use is *possible* but not *reliable* on `qwen2.5:7b`:
+
+| Prompt | Result |
+|---|---|
+| "**Use web_search** to find who the current UK PM is" | ✓ searched → "Keir Starmer" + Wikipedia URL |
+| "Search the web and cite the source URL" | ✗ no call → fabricated "Rishi Sunak" |
+
+Same class as the CEO's autonomous-delegation unreliability already documented above. Naming the
+tool explicitly in the prompt works today. The open lever is the **qwen3:8b experiment** (better
+tool-calling; per-agent model via `agents.db` config, global default stays 7b) — worth running now
+that the measurement is no longer confounded by the wiring bug.
+
 ### Source quality — partially solved, by accident (2026-07-20)
 
 Researcher favoured recruiter blogs and SEO listicles over primary sources. Two contributing
