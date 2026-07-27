@@ -16,6 +16,43 @@ _All run on your local model (qwen2.5:7b). No cloud._
 | **Assistant** | `simple` | Fast one-shot Q&A, no tools. | — | idle — verified |
 | **Monitor** | `monitor_operative` | Watches OpenJarvis's own git log for new commits since its last check. **Dedup fixed 2026-07-13** — see "Monitor dedup fix" below. Checkpoint is now a plain file (`~/.openjarvis/monitor_last_commit.txt`) + a real `git log <hash>..HEAD` range diff, not the shared FAISS store. | `shell_exec`, `think` | idle — dedup mechanism verified correct across 6 trials |
 
+## Claude (claude_code) — the frontier specialist (2026-07-27)
+
+| Agent | Type | Role | Tools | Status |
+|---|---|---|---|---|
+| **Claude** | `claude_code` | Heavy-lifting coding and analysis. Runs the **real Claude Code harness** (Read/Write/Edit/Bash/Glob/Grep/WebSearch, subagents) via a Node bridge. Delegate hard multi-file work here; keep routine work local. | full Claude Code toolset | **blocked on re-auth** — see below |
+
+**Runs on the subscription, not API credits.** The bridge passes `api_key: ""`, so the Agent SDK falls
+back to Claude Code's own credentials. Confirmed by the failure mode: an empty key produces
+`401 OAuth access token has expired`, not a missing-credential error. OAuth = subscription.
+
+**It inherits this machine's Claude Code config.** Per the SDK's own docs, `settingSources` omitted
+means *all* sources load (`~/.claude/settings.json`, project settings, **CLAUDE.md**), and `skills`
+omitted is **not** "skills off" — CLI defaults still apply. So it is not a stripped-down clone; it is
+the same harness this repo's owner uses interactively, minus the conversation.
+
+**What it is NOT good for:** anything ambiguous. It is one-shot (stdin → answer, `maxTurns: 30`) and
+headless, so it cannot ask a clarifying question or prompt for permission mid-run. Give it briefs that
+are complete before they start; anything needing judgement mid-task belongs in an interactive session.
+
+### The runner was dead on arrival — ported 2026-07-27
+
+`claude_code_runner` imported `query` from `@anthropic-ai/claude-code`, pinned `^0.2`. That package is
+now the **CLI binary distribution** (2.1.220 ships `bin/claude.exe`, no `main`, no `exports`), so the
+import could not resolve at all. `query` moved to `@anthropic-ai/claude-agent-sdk`.
+
+Repointing the dependency was not enough — three further breaks:
+1. `query()` returns an **async-iterable** `Query`, not an array of messages. Iterate it; take the
+   final answer from the terminal `result` message, not the last text block.
+2. `tool_use` and its `tool_result` arrive on **separate turns**, so they must be paired by
+   `tool_use_id`. The old code attached each result to the most recent call — wrong whenever tools
+   run in parallel.
+3. **`dist/` never existed.** It is gitignored and expected to be built at packaging time, so an
+   editable/git install had nothing to execute. Added an esbuild script and committed the output.
+
+**To use it:** re-authenticate once (`claude`, then `/login`), then
+`uv run jarvis agents ask Claude "..."`, or let the CEO delegate — its roster already lists Claude.
+
 ## Instruction routing fix (2026-07-13)
 
 Every managed agent's `config["instruction"]` (its standing role/task text) used to be embedded
