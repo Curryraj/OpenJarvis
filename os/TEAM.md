@@ -268,7 +268,41 @@ below**, arriving through a different door. History injection was reverted; the 
 recorded in a comment at the call site. Re-introducing memory needs history that models the desired
 behaviour, not merely fewer messages — the 47 poisoned rows would have to be cleared first.
 
-### Remaining limitation: the 7b picks up the tool only when told to
+### RESOLVED (2026-07-27): it was the few-shot exemplar, not the model
+
+The limitation described below turned out not to be a model-capability limit at all. A 2×2 —
+four trials of the same question per cell, "did a `tool_call` get logged" as the only metric —
+settles it:
+
+| | few-shot ON | few-shot OFF |
+|---|---|---|
+| **qwen2.5:7b** | 0/4 | **4/4** |
+| **qwen3:8b** | 0/4 | **4/4** |
+
+**The model made no difference. The exemplar made all of it.** With few-shot on, both models
+answered from training memory and invented ONS URLs (qwen2.5 claiming 8.7%, qwen3 claiming 3.2%,
+qwen2.5 even adding "as of my last update"). With it off, both searched on every trial and cited
+real ONS bulletins — and started using `include_domains` unprompted.
+
+**Why the surviving "safe" exemplar still broke things.** The earlier fix (below) removed the
+*answerable* exemplar and kept the gap-admission one, on the reasoning that admitting a gap is safe
+to imitate blindly. That is true of the exemplar's *content*, but not of its *structure*: exemplars
+inject as plain USER/ASSISTANT pairs with **no tool-call traces**, so any exemplar — whatever it
+says — demonstrates *user asks → assistant answers immediately, without calling anything*. On a
+question phrased naturally, the model copied that shape. Explicitly naming the tool
+("Use web_search…") was strong enough to override it, which is exactly why this looked like a
+prompt-phrasing/model-strength problem.
+
+**The general rule this establishes:** for an agent whose value depends on calling tools, few-shot
+exemplars in a traceless format are actively harmful — there is no "safe" exemplar, because the
+harm is in the format, not the wording. Do not re-add `few_shot.json` for `deep_research`.
+
+**Action taken:** exemplars removed (kept as
+`~/.openjarvis/agents/deep_research/few_shot.json.disabled-2026-07-27`), **model stays
+`qwen2.5:7b`** — qwen3:8b is not needed and is slower (it also pulls 7.8 GB into VRAM vs 4.7 GB).
+`ollama rm qwen3:8b` will reclaim 5.2 GB if you want it back.
+
+### Superseded limitation: the 7b picks up the tool only when told to
 
 With the wiring fixed, tool use is *possible* but not *reliable* on `qwen2.5:7b`:
 
