@@ -21,7 +21,7 @@ class WebSearchTool(BaseTool):
     tool_id = "web_search"
     is_local = False
 
-    def __init__(self, api_key: str | None = None, max_results: int = 5):
+    def __init__(self, api_key: str | None = None, max_results: int = 8):
         self._api_key = api_key or os.environ.get("TAVILY_API_KEY")
         self._max_results = max_results
 
@@ -30,13 +30,24 @@ class WebSearchTool(BaseTool):
         return ToolSpec(
             name="web_search",
             description=(
-                "Search the web for current information."
-                " Returns relevant search results."
+                "Search the web for current information, or read one page."
+                " Pass a search query to get ranked results (title, source URL"
+                " and summary for each). Pass a URL instead — or a query"
+                " containing one — and the page itself is fetched and returned"
+                " as text, which is how you follow up on a promising result."
+                " Use this for anything time-sensitive or beyond your training"
+                " data, and cite the Source URLs it returns."
             ),
             parameters={
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "Search query."},
+                    "query": {
+                        "type": "string",
+                        "description": (
+                            "Search terms, or a URL to read directly."
+                            " Narrow, specific queries beat broad ones."
+                        ),
+                    },
                     "max_results": {
                         "type": "integer",
                         "description": "Maximum results to return.",
@@ -202,6 +213,13 @@ class WebSearchTool(BaseTool):
             from tavily import TavilyClient
 
             client = TavilyClient(api_key=self._api_key)
+            # Deliberately NOT passing include_raw_content: it returns full page
+            # text for every hit, so at these result counts it can add tens of
+            # thousands of tokens to a local model's context. Oversized context
+            # is not free here — it measurably degrades tool use on the 7b.
+            # "advanced" depth already returns substantial per-result summaries,
+            # and the URL-fetch mode above pulls a full page on demand when the
+            # model actually wants one.
             search_kwargs: dict[str, Any] = {
                 "max_results": max_results,
                 "search_depth": "advanced",
@@ -233,8 +251,14 @@ class WebSearchTool(BaseTool):
                 },
             )
         except Exception as exc:
-            logger.debug(
-                "Tavily error (%s), falling back to DuckDuckGo", type(exc).__name__
+            # Warning, not debug: this silently downgrades result quality from
+            # a ranked API to SEO-ordered scraping, and a search that quietly
+            # returns worse sources is indistinguishable from one that worked.
+            logger.warning(
+                "Tavily search failed (%s: %s) — falling back to DuckDuckGo; "
+                "results will be lower quality",
+                type(exc).__name__,
+                exc,
             )
 
         try:

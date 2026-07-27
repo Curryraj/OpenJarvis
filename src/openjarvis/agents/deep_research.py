@@ -160,7 +160,10 @@ class DeepResearchAgent(ToolUsingAgent):
     """Multi-hop research agent with native function calling and citations."""
 
     agent_id = "deep_research"
-    _default_max_turns = 8
+    # Multi-hop research spends turns on search → read → refine cycles, and a
+    # small local model often needs a couple of retries to land a usable query.
+    # Eight leaves too little headroom once a few searches miss.
+    _default_max_turns = 12
     _default_temperature = 0.3
     _default_max_tokens = 4096
 
@@ -195,21 +198,42 @@ class DeepResearchAgent(ToolUsingAgent):
     def _extract_sources(tool_results: List[ToolResult]) -> List[str]:
         """Collect unique source references from tool results.
 
-        Parses the formatted output of ``KnowledgeSearchTool`` to pull out
-        ``[source] title -- author`` style references.
+        Handles both retrieval tools this agent can be given:
+
+        * ``knowledge_search`` — ``**Result N:** [source] title -- author``
+        * ``web_search`` — ``### title`` / ``Source: <url>`` / ``Summary: ...``,
+          plus its URL-fetch mode, which returns the url in ``metadata``.
+
+        Web results used to be skipped entirely, so an answer built from live
+        search surfaced no citations at all.
         """
         sources: list[str] = []
         seen: set[str] = set()
+
+        def _add(ref: str) -> None:
+            # ``**Result 1:** [note] title`` splits into ``** [note] title``;
+            # strip the leftover emphasis so citations read cleanly.
+            ref = ref.strip().lstrip("*").strip()
+            if ref and ref not in seen:
+                seen.add(ref)
+                sources.append(ref)
+
         for tr in tool_results:
-            if tr.tool_name != "knowledge_search" or not tr.success:
+            if not tr.success:
                 continue
-            for line in tr.content.splitlines():
-                if line.startswith("**Result "):
-                    # Strip the **Result N:** prefix
-                    ref = line.split(":", 1)[1].strip() if ":" in line else line
-                    if ref and ref not in seen:
-                        seen.add(ref)
-                        sources.append(ref)
+            if tr.tool_name == "knowledge_search":
+                for line in tr.content.splitlines():
+                    if line.startswith("**Result "):
+                        # Strip the **Result N:** prefix
+                        _add(line.split(":", 1)[1] if ":" in line else line)
+            elif tr.tool_name == "web_search":
+                # Fetch mode returns the page itself; the url is in metadata.
+                meta_url = (tr.metadata or {}).get("url")
+                if meta_url:
+                    _add(str(meta_url))
+                for line in tr.content.splitlines():
+                    if line.startswith("Source: "):
+                        _add(line[len("Source: ") :])
         return sources
 
     def run(

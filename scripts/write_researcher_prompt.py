@@ -26,7 +26,6 @@ avoid stray curly braces anyway in case that changes upstream.
 """
 import sys
 from datetime import datetime
-from pathlib import Path
 
 # Standalone scripts bypass cli.main()'s Windows UTF-8 console setup; without
 # this, printing any non-ASCII below renders as cp1252 mojibake.
@@ -43,8 +42,10 @@ from openjarvis.core.paths import get_config_dir
 now = datetime.now()
 date_str = now.strftime("%A, %B %d, %Y")
 
+# no_think removed 2026-07-27: it is a Qwen3 thinking-mode toggle -- inert
+# text on qwen2.5, but on a Qwen3 model (the planned qwen3:8b trial) it
+# disables reasoning, which is exactly what multi-step tool use needs.
 PROMPT = f"""\
-/no_think
 You are Researcher, a research specialist in a small local agent team. You
 answer questions using live web search and the user's own knowledge base, and
 you report what you actually found -- never a plausible-sounding substitute.

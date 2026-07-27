@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -173,6 +174,93 @@ def test_agent_system_prompt_mentions_research(mock_engine, store):
 def test_agent_defaults():
     """Verify agent_id, default max_turns, temperature, max_tokens."""
     assert DeepResearchAgent.agent_id == "deep_research"
-    assert DeepResearchAgent._default_max_turns == 8
+    # Raised from 8: multi-hop research needs headroom for search → read →
+    # refine, especially when a small local model retries a missed query.
+    assert DeepResearchAgent._default_max_turns == 12
     assert DeepResearchAgent._default_temperature == 0.3
     assert DeepResearchAgent._default_max_tokens == 4096
+
+
+class TestExtractSources:
+    """Citations must survive whichever retrieval tool produced them.
+
+    ``_extract_sources`` originally parsed only ``knowledge_search`` output, so
+    an answer researched from live web results carried no citations at all —
+    the visible half of the Researcher fabrication problem.
+    """
+
+    @staticmethod
+    def _web_result(content: str, **kw):
+        from openjarvis.core.types import ToolResult
+
+        return ToolResult(tool_name="web_search", content=content, **kw)
+
+    def test_web_search_urls_are_collected(self) -> None:
+        res = self._web_result(
+            "### Bank Rate\n"
+            "Source: https://www.bankofengland.co.uk/monetary-policy\n"
+            "Summary: The current Bank Rate is 4%.\n\n---\n\n"
+            "### Rate history\n"
+            "Source: https://www.ons.gov.uk/economy\n"
+            "Summary: Historic series."
+        )
+        sources = DeepResearchAgent._extract_sources([res])
+        assert sources == [
+            "https://www.bankofengland.co.uk/monetary-policy",
+            "https://www.ons.gov.uk/economy",
+        ]
+
+    def test_url_fetch_mode_uses_metadata(self) -> None:
+        """Fetch mode returns page text, so the url only exists in metadata."""
+        res = self._web_result(
+            "Full page text with no Source: line.",
+            metadata={"url": "https://example.gov.uk/report", "mode": "fetch"},
+        )
+        assert DeepResearchAgent._extract_sources([res]) == [
+            "https://example.gov.uk/report"
+        ]
+
+    def test_duplicates_collapse_across_tools(self) -> None:
+        a = self._web_result("### A\nSource: https://a.gov.uk\nSummary: x")
+        b = self._web_result("### A again\nSource: https://a.gov.uk\nSummary: y")
+        assert DeepResearchAgent._extract_sources([a, b]) == ["https://a.gov.uk"]
+
+    def test_failed_and_irrelevant_results_are_ignored(self) -> None:
+        from openjarvis.core.types import ToolResult
+
+        failed = self._web_result(
+            "Source: https://never-cite-me.example", success=False
+        )
+        other = ToolResult(tool_name="think", content="Source: https://nope.example")
+        assert DeepResearchAgent._extract_sources([failed, other]) == []
+
+    def test_knowledge_search_still_parsed(self) -> None:
+        """The original behaviour must not regress."""
+        from openjarvis.core.types import ToolResult
+
+        res = ToolResult(
+            tool_name="knowledge_search",
+            content="**Result 1:** [note] Q3 planning -- Jaiydaan\nbody text",
+        )
+        assert DeepResearchAgent._extract_sources([res]) == [
+            "[note] Q3 planning -- Jaiydaan"
+        ]
+
+    def test_local_override_has_no_thinking_toggle(self) -> None:
+        """Our Researcher override must not carry ``/no_think``.
+
+        Upstream's built-in prompt keeps it for Qwen compatibility (see
+        ``test_deep_research_prompt.py``) and is left alone. The generated
+        override is ours, and ``/no_think`` disables reasoning on Qwen3 —
+        the opposite of what multi-step tool use needs.
+        """
+        prompt_script = (
+            Path(__file__).resolve().parents[2]
+            / "scripts"
+            / "write_researcher_prompt.py"
+        )
+        if not prompt_script.exists():  # pragma: no cover - fork-only script
+            pytest.skip("write_researcher_prompt.py not present")
+        body = prompt_script.read_text(encoding="utf-8")
+        prompt_literal = body.split('PROMPT = f"""', 1)[1]
+        assert "/no_think" not in prompt_literal

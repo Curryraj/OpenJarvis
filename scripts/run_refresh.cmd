@@ -9,4 +9,7 @@ if not exist "%LOGDIR%" mkdir "%LOGDIR%"
 cd /d "%REPO%"
 echo ==== refresh %DATE% %TIME% ==== >> "%LOGDIR%\refresh.log"
 "%UV%" run python scripts\refresh_memory.py >> "%LOGDIR%\refresh.log" 2>&1
+REM Regenerate the Researcher system-prompt override so its injected
+REM date stops going stale (the prompt embeds "Today is <date>").
+"%UV%" run python scripts\write_researcher_prompt.py >> "%LOGDIR%\refresh.log" 2>&1
 endlocal
