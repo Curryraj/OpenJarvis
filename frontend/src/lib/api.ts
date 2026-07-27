@@ -370,6 +370,37 @@ export async function transcribeAudio(audioBlob: Blob, filename = 'recording.web
   return res.json();
 }
 
+/**
+ * Synthesize speech and return a playable object URL.
+ *
+ * The caller owns the URL and must revokeObjectURL it once playback is done,
+ * otherwise every spoken reply leaks its audio buffer for the life of the tab.
+ * Returns null when synthesis is unavailable — speaking a reply is an
+ * enhancement, so a failure here must never break the conversation.
+ */
+export async function synthesizeSpeech(
+  text: string,
+  opts: { voice?: string; speed?: number; signal?: AbortSignal } = {},
+): Promise<string | null> {
+  try {
+    const res = await apiFetch(`/v1/speech/synthesize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text,
+        ...(opts.voice ? { voice: opts.voice } : {}),
+        ...(opts.speed ? { speed: opts.speed } : {}),
+      }),
+      signal: opts.signal,
+    });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return blob.size > 0 ? URL.createObjectURL(blob) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchSpeechHealth(): Promise<SpeechHealth> {
   if (isTauri()) {
     try {

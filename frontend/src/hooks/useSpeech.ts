@@ -80,12 +80,36 @@ export function useSpeech() {
     });
   }, []);
 
+  /**
+   * Abandon the current recording without transcribing it.
+   *
+   * Push-to-talk needs a way out: sliding off the button, or a component
+   * unmounting mid-hold, should drop the audio rather than send it. Releases
+   * the microphone so the browser's recording indicator clears.
+   */
+  const cancelRecording = useCallback(() => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state === 'recording') {
+      recorder.onstop = null;
+      recorder.stop();
+    }
+    mediaRecorderRef.current = null;
+    chunksRef.current = [];
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    setState('idle');
+  }, []);
+
+  // Never leave the mic open if this unmounts mid-recording.
+  useEffect(() => cancelRecording, [cancelRecording]);
+
   return {
     state,
     error,
     available,
     startRecording,
     stopRecording,
+    cancelRecording,
     isRecording: state === 'recording',
     isTranscribing: state === 'transcribing',
   };

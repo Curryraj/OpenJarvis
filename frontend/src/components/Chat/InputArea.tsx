@@ -3,7 +3,7 @@ import { Send, Square, Paperclip, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
 import { streamChat, streamResearch } from '../../lib/sse';
-import { fetchSavings, getBase } from '../../lib/api';
+import { fetchSavings, getBase, synthesizeSpeech } from '../../lib/api';
 import { listConnectors, getSyncStatus } from '../../lib/connectors-api';
 import { MicButton } from './MicButton';
 import { useSpeech } from '../../hooks/useSpeech';
@@ -103,6 +103,7 @@ export function InputArea() {
     available: speechAvailable,
     startRecording,
     stopRecording,
+    cancelRecording,
   } = useSpeech();
 
   // Abort in-flight stream when the user switches models mid-generation.
@@ -149,6 +150,50 @@ export function InputArea() {
     }
   }, [speechState, startRecording, stopRecording]);
 
+  // --- Push-to-talk -------------------------------------------------------
+  // Click still toggles and drops the transcript into the textarea to edit.
+  // Holding is the conversational path: release speaks the turn straight
+  // through, so a spoken question gets a spoken answer without touching the
+  // keyboard.
+
+  /** Set while a turn started by voice is in flight, so the reply is spoken. */
+  const speakReplyRef = useRef(false);
+
+
+  // Release the object URL of the previous spoken reply.
+  const replyAudioRef = useRef<HTMLAudioElement | null>(null);
+  useEffect(
+    () => () => {
+      const el = replyAudioRef.current;
+      if (el?.src.startsWith('blob:')) URL.revokeObjectURL(el.src);
+    },
+    [],
+  );
+
+  /** Speak an assistant reply. Best-effort: never blocks or breaks the chat. */
+  const speakReply = useCallback(async (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const url = await synthesizeSpeech(trimmed.slice(0, 5000));
+    if (!url) return;
+    const previous = replyAudioRef.current;
+    if (previous) {
+      previous.pause();
+      if (previous.src.startsWith('blob:')) URL.revokeObjectURL(previous.src);
+    }
+    const audio = new Audio(url);
+    replyAudioRef.current = audio;
+    audio.addEventListener('ended', () => URL.revokeObjectURL(url), { once: true });
+    try {
+      await audio.play();
+    } catch {
+      // Autoplay blocked until the user interacts with the page; the reply is
+      // still on screen, so this is not worth interrupting them over.
+      URL.revokeObjectURL(url);
+    }
+  }, []);
+
+
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -165,8 +210,13 @@ export function InputArea() {
     resetStream();
   }, [resetStream]);
 
-  const sendMessage = useCallback(async () => {
-    const content = input.trim();
+  /**
+   * @param overrideContent send this instead of the textarea's contents.
+   *   Push-to-talk needs it: `setInput` is asynchronous, so a transcript
+   *   cannot be sent by writing it to state and immediately sending.
+   */
+  const sendMessage = useCallback(async (overrideContent?: string) => {
+    const content = (overrideContent ?? input).trim();
     if (!content || streamState.isStreaming) return;
     if (!selectedModel) {
       toast.error('Pick a model first (⌘K)');
@@ -464,6 +514,11 @@ export function InputArea() {
       if (!accumulatedContent) {
         accumulatedContent = 'No response was generated. Please try again.';
       }
+      // Speak the reply only when this turn was started by holding the mic.
+      if (speakReplyRef.current) {
+        speakReplyRef.current = false;
+        void speakReply(accumulatedContent);
+      }
       const totalMs = Date.now() - startTime;
       const _CLOUD_PREFIXES = ['gpt-', 'o1-', 'o3-', 'o4-', 'claude-', 'gemini-', 'openrouter/', 'MiniMax-', 'chatgpt-'];
       const engineLabel = _CLOUD_PREFIXES.some(p => selectedModel.startsWith(p)) ? 'cloud' : 'ollama';
@@ -539,6 +594,26 @@ export function InputArea() {
     maxTokens,
   ]);
 
+  const handleHoldStart = useCallback(() => {
+    void startRecording();
+  }, [startRecording]);
+
+  const handleHoldEnd = useCallback(async () => {
+    let text = '';
+    try {
+      text = await stopRecording();
+    } catch {
+      return; // useSpeech surfaces the error
+    }
+    if (!text.trim()) return; // released too fast, or silence
+    speakReplyRef.current = true;
+    void sendMessage(text);
+  }, [stopRecording, sendMessage]);
+
+  const handleHoldCancel = useCallback(() => {
+    cancelRecording();
+  }, [cancelRecording]);
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -613,11 +688,14 @@ export function InputArea() {
             <MicButton
               state={speechState}
               onClick={handleMicClick}
+              onHoldStart={handleHoldStart}
+              onHoldEnd={handleHoldEnd}
+              onHoldCancel={handleHoldCancel}
               disabled={micDisabled}
               reason={micReason}
             />
             <button
-              onClick={sendMessage}
+              onClick={() => sendMessage()}
               disabled={!input.trim() || modelLoading || !selectedModel}
               title={selectedModel ? 'Send message' : 'Pick a model first (⌘K)'}
               className="p-2 rounded-xl transition-colors shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-default"

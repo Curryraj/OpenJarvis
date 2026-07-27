@@ -1,15 +1,33 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { SpeechState } from '../../hooks/useSpeech';
 
 interface MicButtonProps {
   state: SpeechState;
+  /** Click / keyboard activation — toggles recording. */
   onClick: () => void;
+  /** Press-and-hold started (push-to-talk). */
+  onHoldStart?: () => void;
+  /** Hold released normally — send what was recorded. */
+  onHoldEnd?: () => void;
+  /** Pointer left the button or the gesture was interrupted — discard. */
+  onHoldCancel?: () => void;
   disabled?: boolean;
   reason?: 'not-enabled' | 'no-backend' | 'streaming';
 }
 
-export function MicButton({ state, onClick, disabled, reason }: MicButtonProps) {
+export function MicButton({
+  state,
+  onClick,
+  onHoldStart,
+  onHoldEnd,
+  onHoldCancel,
+  disabled,
+  reason,
+}: MicButtonProps) {
   const [showTooltip, setShowTooltip] = useState(false);
+  // Distinguishes "this recording came from a hold" from a click-toggle, so
+  // releasing the pointer only ends a recording the hold itself began.
+  const holdingRef = useRef(false);
 
   const tooltipText =
     reason === 'not-enabled'
@@ -19,12 +37,45 @@ export function MicButton({ state, onClick, disabled, reason }: MicButtonProps) 
         : reason === 'streaming'
           ? 'Wait for response'
           : state === 'recording'
-            ? 'Stop recording'
+            ? 'Release to send · click to stop'
             : state === 'transcribing'
               ? 'Transcribing...'
-              : 'Voice input';
+              : 'Hold to talk · click to toggle';
 
   const isInactive = disabled || state === 'transcribing';
+
+  const holdSupported = Boolean(onHoldStart && onHoldEnd);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    // Primary button / touch / pen only, and never while unusable.
+    if (!holdSupported || isInactive || e.button !== 0) return;
+    holdingRef.current = true;
+    // Keep receiving pointerup even if the finger drifts off the button.
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    onHoldStart?.();
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!holdingRef.current) return;
+    holdingRef.current = false;
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
+    onHoldEnd?.();
+  };
+
+  const handlePointerCancel = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!holdingRef.current) return;
+    holdingRef.current = false;
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
+    onHoldCancel?.();
+  };
+
+  const handleClick = () => {
+    // A hold already handled this gesture; the trailing click is a duplicate.
+    // Keyboard activation still reaches here, so the button stays operable
+    // without a pointer.
+    if (holdingRef.current) return;
+    onClick();
+  };
 
   return (
     <div
@@ -33,10 +84,20 @@ export function MicButton({ state, onClick, disabled, reason }: MicButtonProps) 
       onMouseLeave={() => setShowTooltip(false)}
     >
       <button
-        onClick={onClick}
+        onClick={handleClick}
+        onPointerDown={handlePointerDown}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
+        onLostPointerCapture={handlePointerCancel}
+        // Stop touch-and-hold from selecting text or firing the context menu.
+        onContextMenu={(e) => holdingRef.current && e.preventDefault()}
+        aria-label={tooltipText}
         disabled={isInactive}
         className="p-2 rounded-xl transition-all shrink-0"
         style={{
+          // Suppress the browser's own touch gestures so a hold records
+          // instead of scrolling or selecting.
+          touchAction: 'none',
           background: state === 'recording'
             ? 'var(--color-error)'
             : 'transparent',
