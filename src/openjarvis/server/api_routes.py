@@ -946,6 +946,138 @@ async def speech_health(request: Request):
     }
 
 
+_TTS_DEFAULT_BACKEND = "kokoro"
+_TTS_DEFAULT_VOICE = "af_heart"
+_TTS_MAX_CHARS = 5000
+_TTS_MEDIA_TYPES = {
+    "wav": "audio/wav",
+    "mp3": "audio/mpeg",
+    "ogg": "audio/ogg",
+    "flac": "audio/flac",
+}
+
+
+def _get_tts_backend(app_state, backend_key: str):
+    """Return a cached TTS backend instance.
+
+    Cached because constructing one loads a synthesis model (Kokoro pulls an
+    82M-parameter model plus a spaCy pipeline); doing that per request would
+    add seconds to every reply.
+    """
+    cache = getattr(app_state, "_tts_backends", None)
+    if cache is None:
+        cache = {}
+        app_state._tts_backends = cache
+    if backend_key in cache:
+        return cache[backend_key]
+
+    import openjarvis.speech  # noqa: F401  (registers the backends)
+    from openjarvis.core.registry import TTSRegistry
+
+    if not TTSRegistry.contains(backend_key):
+        available = ", ".join(sorted(TTSRegistry.keys())) or "none"
+        raise HTTPException(
+            status_code=501,
+            detail=(
+                f"TTS backend '{backend_key}' is not available. "
+                f"Registered backends: {available}"
+            ),
+        )
+    backend = TTSRegistry.get(backend_key)()
+    cache[backend_key] = backend
+    return backend
+
+
+@speech_router.post("/synthesize")
+async def synthesize_speech(request: Request):
+    """Synthesize speech from text and return the audio itself.
+
+    Counterpart to ``/transcribe``: that turns audio into text for the agent,
+    this turns the agent's reply back into audio. Returns the bytes rather
+    than a file path so the browser can play the response directly.
+    """
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Body must be JSON") from exc
+
+    text = (payload.get("text") or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Missing 'text'")
+    if len(text) > _TTS_MAX_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Text exceeds {_TTS_MAX_CHARS} characters ({len(text)})",
+        )
+
+    backend_key = payload.get("backend") or _TTS_DEFAULT_BACKEND
+    voice_id = payload.get("voice") or _TTS_DEFAULT_VOICE
+    output_format = (payload.get("format") or "wav").lower()
+    if output_format not in _TTS_MEDIA_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Unsupported format '{output_format}'. "
+                f"Supported: {', '.join(sorted(_TTS_MEDIA_TYPES))}"
+            ),
+        )
+    try:
+        speed = float(payload.get("speed", 1.0))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="'speed' must be a number") from exc
+    if not 0.5 <= speed <= 2.0:
+        raise HTTPException(status_code=400, detail="'speed' must be 0.5–2.0")
+
+    backend = _get_tts_backend(request.app.state, backend_key)
+
+    try:
+        result = await asyncio.to_thread(
+            backend.synthesize,
+            text,
+            voice_id=voice_id,
+            speed=speed,
+            output_format=output_format,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Speech synthesis failed")
+        raise HTTPException(
+            status_code=500, detail=f"Speech synthesis failed: {exc}"
+        ) from exc
+
+    if not result.audio:
+        raise HTTPException(status_code=500, detail="Synthesis produced no audio")
+
+    from starlette.responses import Response
+
+    fmt = result.format or output_format
+    return Response(
+        content=result.audio,
+        media_type=_TTS_MEDIA_TYPES.get(fmt, "application/octet-stream"),
+        headers={
+            "X-TTS-Backend": getattr(backend, "backend_id", backend_key),
+            "X-TTS-Voice": result.voice_id or voice_id,
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@speech_router.get("/voices")
+async def speech_voices(request: Request):
+    """List voices for a TTS backend, so the UI need not hardcode them."""
+    backend_key = request.query_params.get("backend") or _TTS_DEFAULT_BACKEND
+    backend = _get_tts_backend(request.app.state, backend_key)
+    try:
+        voices = list(backend.available_voices())
+    except Exception as exc:
+        logger.exception("Listing TTS voices failed")
+        raise HTTPException(
+            status_code=500, detail=f"Listing voices failed: {exc}"
+        ) from exc
+    return {"backend": backend_key, "default": _TTS_DEFAULT_VOICE, "voices": voices}
+
+
 # ---- Feedback routes ----
 
 feedback_router = APIRouter(prefix="/v1/feedback", tags=["feedback"])

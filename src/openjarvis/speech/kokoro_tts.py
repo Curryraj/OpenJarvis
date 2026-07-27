@@ -7,6 +7,8 @@ Falls back gracefully if not installed.
 from __future__ import annotations
 
 import io
+import os
+from pathlib import Path
 from typing import List
 
 from openjarvis.core.registry import TTSRegistry
@@ -24,9 +26,30 @@ class KokoroTTSBackend(TTSBackend):
         self._device = device
         self._pipeline = None
 
+    @staticmethod
+    def _ensure_espeak_env() -> None:
+        """Point phonemizer at espeak-ng on Windows.
+
+        Kokoro phonemises via espeak-ng, which ships as a DLL that phonemizer
+        cannot locate on Windows without these variables. Set only when unset,
+        and only if the default install actually exists, so an explicit
+        override or a non-standard location is left alone.
+        """
+        if os.name != "nt":
+            return
+        root = Path(os.environ.get("ESPEAK_NG_HOME", r"C:\Program Files\eSpeak NG"))
+        candidates = {
+            "PHONEMIZER_ESPEAK_LIBRARY": root / "libespeak-ng.dll",
+            "ESPEAK_DATA_PATH": root / "espeak-ng-data",
+        }
+        for var, path in candidates.items():
+            if not os.environ.get(var) and path.exists():
+                os.environ[var] = str(path)
+
     def _ensure_pipeline(self) -> None:
         if self._pipeline is not None:
             return
+        self._ensure_espeak_env()
         try:
             from kokoro import KPipeline
 
