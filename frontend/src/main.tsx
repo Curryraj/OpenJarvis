@@ -5,6 +5,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import App from './App';
 import { initApiBase } from './lib/api';
 import { initAnalytics } from './lib/analytics';
+import { registerCorePanels } from './panels/corePanels';
 import './index.css';
 
 function applyTheme() {
@@ -23,6 +24,12 @@ function applyTheme() {
 }
 
 applyTheme();
+
+// Register the Hub's built-in panels before anything renders. Done here rather
+// than in DashboardPage so the Hub does not know what panels exist — a panel
+// for a new source registers itself the same way and appears without the
+// dashboard changing.
+registerCorePanels();
 
 // Fetch the API base URL from the Tauri backend before rendering.
 // This ensures JARVIS_PORT is defined in one place (the Rust backend).
