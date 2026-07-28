@@ -93,6 +93,45 @@ class AgentExecutor:
         except Exception:
             pass  # Non-critical
 
+    def _log_tool_activity(self, agent_id: str, calls: list | None) -> None:
+        """Write a tick's tool calls to the learning log.
+
+        The cockpit's "last tool call" reads this log, which only the SSE route
+        wrote — so an agent that ran tools through an immediate or scheduled
+        tick displayed a stale entry from whenever it last answered over SSE.
+        That is worse than an empty panel, because a stale entry looks current.
+
+        Emitted after the turn rather than around each call, so these lack the
+        SSE route's live progress ordering. The recorded facts are the same.
+        Logging must never fail a tick that already produced an answer.
+        """
+        for call in calls or []:
+            tool = call.get("tool", "")
+            args = call.get("arguments") or ""
+            if not isinstance(args, str):
+                args = str(args)
+            output = call.get("result") or ""
+            try:
+                self._manager.add_learning_log(
+                    agent_id,
+                    "tool_call",
+                    f"Calling {tool}: {args[:80]}",
+                    {"tool": tool, "arguments": args},
+                )
+                ok = "ok" if call.get("success") else "failed"
+                self._manager.add_learning_log(
+                    agent_id,
+                    "tool_result",
+                    f"{tool} {ok} ({len(output)} chars)",
+                    {
+                        "tool": tool,
+                        "success": bool(call.get("success")),
+                        "output_length": len(output),
+                    },
+                )
+            except Exception as exc:
+                logger.warning("Could not log tool activity for %s: %s", agent_id, exc)
+
     def _inject_tool_deps(self, tool: Any) -> None:
         """Inject runtime dependencies into a tool instance.
 
@@ -738,11 +777,13 @@ class AgentExecutor:
                 # agent actually use its tools?" was unanswerable for every
                 # tick that did not arrive over SSE — including a tick that
                 # demonstrably searched the knowledge base and cited it.
+                stored_calls = _tool_calls_for_storage(result)
                 self._manager.store_agent_response(
                     agent_id,
                     result.content,
-                    tool_calls=_tool_calls_for_storage(result),
+                    tool_calls=stored_calls,
                 )
+                self._log_tool_activity(agent_id, stored_calls)
 
             # Budget enforcement (post-tick check)
             agent_data = self._manager.get_agent(agent_id)

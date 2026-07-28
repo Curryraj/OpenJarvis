@@ -192,3 +192,51 @@ class TestToolCallPersistence:
         ]
         if replies:
             assert not replies[0].get("tool_calls")
+
+
+class TestLearningLogOnExecutorPath:
+    """A tick's tool activity must reach the learning log.
+
+    The cockpit's "last tool call" reads the learning log, which only the SSE
+    route wrote. So an agent that ran tools through an immediate or scheduled
+    tick showed a stale entry from whenever it last answered over SSE — worse
+    than showing nothing, because it looks current.
+    """
+
+    def _run_tick(self, tmp_path, agent_cls):
+        from openjarvis.core.registry import AgentRegistry
+
+        AgentRegistry.register_value("deep_research", agent_cls)
+
+        mgr = AgentManager(db_path=str(tmp_path / "agents.db"))
+        agent = mgr.create_agent(
+            "researcher",
+            agent_type="deep_research",
+            config={"system_prompt": "research", "tools": ["think"]},
+        )
+        mgr.send_message(agent["id"], "what did I decide?", mode="immediate")
+
+        executor = AgentExecutor(manager=mgr, event_bus=EventBus())
+        executor.set_system(FakeSystem(engine=FakeEngine([{"content": "ok"}])))
+        try:
+            executor.execute_tick(agent["id"])
+        except Exception:
+            pass
+        return mgr, agent["id"]
+
+    def test_tool_call_and_result_are_logged(self, tmp_path) -> None:
+        mgr, agent_id = self._run_tick(tmp_path, _ToolUsingAgent)
+        log = mgr.list_learning_log(agent_id)
+
+        calls = [e for e in log if e["event_type"] == "tool_call"]
+        results = [e for e in log if e["event_type"] == "tool_result"]
+        assert calls, f"no tool_call logged: {[e['event_type'] for e in log]}"
+        assert results, "no tool_result logged"
+        assert calls[0]["data"]["tool"] == "knowledge_search"
+        assert "knowledge_search" in calls[0]["description"]
+        assert results[0]["data"]["success"] is True
+
+    def test_a_tick_without_tools_logs_nothing(self, tmp_path) -> None:
+        mgr, agent_id = self._run_tick(tmp_path, _CapturingAgent)
+        log = mgr.list_learning_log(agent_id)
+        assert not [e for e in log if e["event_type"] in ("tool_call", "tool_result")]
