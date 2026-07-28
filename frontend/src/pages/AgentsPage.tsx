@@ -47,6 +47,11 @@ import {
   Zap,
   MoreHorizontal,
   AlertTriangle,
+  AlertCircle,
+  Circle,
+  CircleSlash,
+  LoaderCircle,
+  PauseCircle,
   DollarSign,
   Activity,
   MessageSquare,
@@ -99,13 +104,37 @@ function statusColor(s: string): string {
   return STATUS_COLOR[s as AgentStatus] || 'var(--color-text-tertiary)';
 }
 
+/** Icon per status. Shape carries the state as well as colour, so the status
+ *  is still readable without colour vision — and at a glance in a long list. */
+const STATUS_ICON: Record<AgentStatus, typeof Circle> = {
+  idle: Circle,
+  running: LoaderCircle,
+  paused: PauseCircle,
+  error: AlertCircle,
+  archived: CircleSlash,
+  needs_attention: AlertTriangle,
+  budget_exceeded: AlertTriangle,
+  stalled: AlertTriangle,
+};
+
 function StatusBadge({ status }: { status: string }) {
   const color = statusColor(status);
+  const Icon = STATUS_ICON[status as AgentStatus] || Circle;
   return (
     <span
-      className="px-2 py-0.5 rounded-full text-xs font-medium"
-      style={{ background: color + '20', color }}
+      className="inline-flex items-center gap-1.5 text-xs"
+      style={{
+        color,
+        fontFamily: 'var(--font-hud)',
+        letterSpacing: '0.04em',
+      }}
     >
+      <Icon
+        size={12}
+        className={status === 'running' ? 'motion-safe:animate-spin' : undefined}
+        style={status === 'running' ? { animationDuration: '2s' } : undefined}
+        aria-hidden="true"
+      />
       {status.replace('_', ' ')}
     </span>
   );
@@ -1224,10 +1253,18 @@ function AgentCard({
         <StatusDot status={agent.status} />
       </div>
 
-      {/* Row 2: Schedule + last run */}
-      <div className="text-xs mb-2 flex items-center gap-3" style={{ color: 'var(--color-text-tertiary)' }}>
+      {/* Row 2: Schedule + last run. Machine facts, set in the HUD face so they
+          read as metadata rather than competing with the agent's name. */}
+      <div
+        className="text-xs mb-2 flex items-center gap-3"
+        style={{
+          color: 'var(--color-text-tertiary)',
+          fontFamily: 'var(--font-hud)',
+          fontVariantNumeric: 'tabular-nums',
+        }}
+      >
         <span>{formatSchedule(agent.schedule_type, agent.schedule_value)}</span>
-        <span>·</span>
+        <span aria-hidden="true">·</span>
         <span>Last run: {formatRelativeTime(agent.last_run_at)}</span>
       </div>
 
