@@ -648,7 +648,7 @@ def _describe_agent_tools(
     # MCP server rather than the local registry, and classifying it "unresolved"
     # on registry membership alone would contradict its own presence in `bound`.
     mcp_names: Dict[str, Any] = {}
-    if app_state is not None:
+    if app_state is not None and config.get("mcp_tools", True):
         try:
             _, mcp_names = _get_mcp_tools(app_state)
         except Exception as exc:  # pragma: no cover - depends on MCP config
@@ -1077,8 +1077,10 @@ async def _stream_managed_agent(
                 seen_names.add(name)
 
         # …and MCP tools (e.g. the Playwright browser), which previously
-        # reached only the generic streaming path.
-        if app_state is not None:
+        # reached only the generic streaming path. `mcp_tools: false` opts an
+        # agent out: an MCP server's whole toolset lands on every agent, and a
+        # small local model needs a short list more than it needs a browser.
+        if app_state is not None and config.get("mcp_tools", True):
             try:
                 _, mcp_adapters = _get_mcp_tools(app_state)
                 for name, adapter in mcp_adapters.items():

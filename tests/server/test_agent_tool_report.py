@@ -156,6 +156,54 @@ class TestAgentTypeToolsBypassTheRegistry:
         assert {"knowledge_search", "knowledge_sql", "scan_chunks"} <= by_type
 
 
+class TestMcpOptOut:
+    """MCP tools reach every agent whether its config asked for them or not.
+
+    That is usually wanted — an MCP server is a capability of the install. But
+    it leaves no way to keep a small local model's tool list short: trimming
+    ``config["tools"]`` does nothing, because the nine browser tools arrive
+    from MCP regardless. ``mcp_tools: false`` opts an agent out; the default is
+    unchanged so existing agents keep every tool they have today.
+    """
+
+    @staticmethod
+    def _state_with_mcp(*names):
+        class _State:
+            pass
+
+        state = _State()
+        state._mcp_tools_cache = ([], {n: object() for n in names})
+        return state
+
+    def test_mcp_tools_included_by_default(self) -> None:
+        report = _describe(
+            {"tools": ["think"]}, app_state=self._state_with_mcp("browser_click")
+        )
+        assert "browser_click" in [t["name"] for t in report["bound"]]
+
+    def test_mcp_tools_excluded_when_opted_out(self) -> None:
+        report = _describe(
+            {"tools": ["think"], "mcp_tools": False},
+            app_state=self._state_with_mcp("browser_click"),
+        )
+        names = [t["name"] for t in report["bound"]]
+        assert "browser_click" not in names
+        assert "think" in names, "opting out of MCP must not drop the real tools"
+
+    def test_opt_out_does_not_orphan_a_configured_name(self) -> None:
+        """A config naming an MCP-only tool while opting out is contradictory.
+
+        Report it as unresolved rather than silently binding or silently
+        dropping it — the config asked for something it cannot have.
+        """
+        report = _describe(
+            {"tools": ["mcp_only_widget"], "mcp_tools": False},
+            app_state=self._state_with_mcp("mcp_only_widget"),
+        )
+        assert report["unresolved"] == ["mcp_only_widget"]
+        assert report["bound"] == []
+
+
 class TestDeepResearchReport:
     """The agent type whose bound set is NOT just its configured set."""
 
