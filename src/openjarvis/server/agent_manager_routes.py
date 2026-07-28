@@ -654,18 +654,29 @@ def _describe_agent_tools(
         except Exception as exc:  # pragma: no cover - depends on MCP config
             logger.warning("MCP discovery failed building tool report: %s", exc)
 
-    def _add(name: str, source: str) -> None:
+    def _add(name: str, source: str, *, require_registry: bool = True) -> None:
         if name in seen:
             return
-        if not ToolRegistry.contains(name) and name not in mcp_names:
+        if (
+            require_registry
+            and not ToolRegistry.contains(name)
+            and name not in mcp_names
+        ):
             return
         bound.append({"name": name, "source": source})
         seen.add(name)
 
     # Tools the agent class grants on its own, listed first so that a config
     # that also names one of them does not misattribute it to the config.
+    #
+    # These bypass the registry check deliberately: _build_deep_research_tools
+    # imports and instantiates them directly, so they reach the agent whether or
+    # not anything has imported their modules yet. In a long-running server that
+    # import does not happen until a deep_research agent first streams, and
+    # gating on registry membership reported one agent-type tool where the
+    # agent actually gets four.
     for name in _AGENT_TYPE_TOOLS.get(agent_record.get("agent_type", ""), ()):
-        _add(name, "agent_type")
+        _add(name, "agent_type", require_registry=False)
 
     for entry in configured:
         if entry == "browser":

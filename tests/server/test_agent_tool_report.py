@@ -129,6 +129,33 @@ class TestMcpProvidedTools:
         assert bound_names.isdisjoint(set(report["unresolved"]))
 
 
+class TestAgentTypeToolsBypassTheRegistry:
+    """Agent-type tools are constructed directly, not looked up by name.
+
+    ``_build_deep_research_tools`` imports and instantiates the knowledge tools
+    itself. Their registry entries only appear once *something* has imported
+    those modules, which in a long-running server does not happen until a
+    deep_research agent actually streams. Gating the report on registry
+    membership therefore told the truth about the registry and a lie about the
+    agent: the live Researcher was reported as holding one agent-type tool when
+    it gets four the moment it runs.
+    """
+
+    def test_reported_even_when_absent_from_the_registry(self) -> None:
+        from openjarvis.core.registry import ToolRegistry
+
+        # Simulate the server's real state: registry populated for everything
+        # except the knowledge tools, whose modules nothing has imported yet.
+        ToolRegistry.clear()
+
+        report = _describe({"tools": []}, agent_type="deep_research")
+        assert not ToolRegistry.contains("knowledge_search"), (
+            "precondition: the knowledge tools must be absent from the registry"
+        )
+        by_type = {t["name"] for t in report["bound"] if t["source"] == "agent_type"}
+        assert {"knowledge_search", "knowledge_sql", "scan_chunks"} <= by_type
+
+
 class TestDeepResearchReport:
     """The agent type whose bound set is NOT just its configured set."""
 
