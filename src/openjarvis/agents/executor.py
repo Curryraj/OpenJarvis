@@ -352,6 +352,42 @@ class AgentExecutor:
                     len(tool_names),
                 )
 
+        # Tools an agent gets from its *class*, not its config. A deep_research
+        # agent is built around the knowledge base; the streaming route grants
+        # these unconditionally and this path did not, so the same agent asked
+        # the same question answered from the vault or claimed the vault was
+        # empty depending on which path the question arrived through.
+        #
+        # They must be constructed here rather than resolved by name: a
+        # KnowledgeSearchTool built with no retriever answers "No knowledge
+        # store configured", which is the same silent failure with a different
+        # label. Built first so a config that also names one does not shadow
+        # the properly-wired instance.
+        if agent.get("agent_type") == "deep_research":
+            try:
+                from openjarvis.server.agent_manager_routes import (
+                    _build_deep_research_tools,
+                )
+
+                granted = _build_deep_research_tools(
+                    engine=getattr(self._system, "engine", None),
+                    model=getattr(self._system, "model", "") or "",
+                )
+            except Exception as exc:
+                logger.warning("Could not build deep_research tools: %s", exc)
+                granted = []
+
+            if granted:
+                already = {
+                    getattr(getattr(t, "spec", None), "name", "")
+                    for t in tool_instances
+                }
+                tool_instances = [
+                    t
+                    for t in granted
+                    if getattr(getattr(t, "spec", None), "name", "") not in already
+                ] + tool_instances
+
         # Construct agent instance
         agent_kwargs: dict[str, Any] = {}
         # ``instruction`` (an agent's standing role/task text, e.g. CEO's
