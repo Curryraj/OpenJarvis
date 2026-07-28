@@ -3,7 +3,9 @@ import { EnergyDashboard } from '../components/Dashboard/EnergyDashboard';
 import { TraceDebugger } from '../components/Dashboard/TraceDebugger';
 import { VaultSphere } from '../components/Dashboard/VaultSphere';
 import { LiveActivityFeed } from '../components/Mission/LiveActivityFeed';
+import { MissionConsole } from '../components/Mission/MissionConsole';
 import { MissionRing } from '../components/Mission/MissionRing';
+import { NeedsYou } from '../components/Mission/NeedsYou';
 import { CORE_SOURCE, registerPanel } from '../lib/panels';
 
 /**
@@ -17,6 +19,16 @@ import { CORE_SOURCE, registerPanel } from '../lib/panels';
  * `order` puts the things you act on above the things you glance at.
  */
 export function registerCorePanels(): void {
+  // Before anything else: what is waiting on a human.
+  registerPanel({
+    id: 'needs-you',
+    title: 'Needs you',
+    source: CORE_SOURCE,
+    span: 2,
+    order: -100,
+    Component: NeedsYou,
+  });
+
   // The mission is the piece of work; everything else is context for it.
   registerPanel({
     id: 'mission-ring',
@@ -25,6 +37,16 @@ export function registerCorePanels(): void {
     span: 1,
     order: -10,
     Component: MissionRing,
+  });
+
+  // Beside the mission: the console you steer it from.
+  registerPanel({
+    id: 'mission-console',
+    title: 'Mission console',
+    source: CORE_SOURCE,
+    span: 1,
+    order: -5,
+    Component: MissionConsole,
   });
 
   // Then what is happening right now.
