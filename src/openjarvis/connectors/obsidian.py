@@ -32,6 +32,34 @@ _SKIP_DIRS = {
     ".venv",
 }
 
+# Optional per-vault ignore file: one directory name per line, ``#`` comments.
+# Real vaults keep generated output — graph exports, site builds — beside
+# authored notes, and indexing it buries the authored content under
+# machine-serialised restatements of itself. Which directories those are is a
+# property of the vault, not of this connector, so the vault declares them.
+_IGNORE_FILE = ".jarvisignore"
+
+
+def _read_ignored_dirs(vault: Path) -> set:
+    """Read directory names to skip from ``<vault>/.jarvisignore``.
+
+    Missing or unreadable file means "ignore nothing" — an index that is too
+    broad is recoverable, one that silently skipped content is not.
+    """
+    ignore_path = vault / _IGNORE_FILE
+    try:
+        raw = ignore_path.read_text(encoding="utf-8", errors="replace")
+    except (OSError, PermissionError):
+        return set()
+
+    names = set()
+    for line in raw.splitlines():
+        entry = line.split("#", 1)[0].strip().strip("/\\")
+        if entry:
+            names.add(entry)
+    return names
+
+
 # ---------------------------------------------------------------------------
 # Frontmatter parser (no PyYAML dependency)
 # ---------------------------------------------------------------------------
@@ -144,11 +172,19 @@ class ObsidianConnector(BaseConnector):
         vault = Path(self._vault_path)
         vault_name = vault.name
 
+        ignored_dirs = _read_ignored_dirs(vault)
+
         collected_paths: List[Path] = []
         for root, dirs, files in os.walk(vault):
-            # Prune hidden and known-junk directories in-place so os.walk
-            # does not descend into them.
-            dirs[:] = [d for d in dirs if d not in _SKIP_DIRS and not d.startswith(".")]
+            # Prune hidden, known-junk and vault-declared directories in-place
+            # so os.walk does not descend into them.
+            dirs[:] = [
+                d
+                for d in dirs
+                if d not in _SKIP_DIRS
+                and d not in ignored_dirs
+                and not d.startswith(".")
+            ]
 
             for filename in files:
                 fpath = Path(root) / filename
