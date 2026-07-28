@@ -453,6 +453,11 @@ export interface AgentTask {
   progress: Record<string, unknown>;
   findings: unknown[];
   created_at: number;
+  priority: string;
+  parent_id: string | null;
+  mission_id: string | null;
+  /** Per-agent number behind the TSK-n label. Null for sub-tasks. */
+  seq: number | null;
 }
 
 export interface ChannelBinding {
@@ -501,6 +506,20 @@ export async function fetchManagedAgents(): Promise<ManagedAgent[]> {
 
 export async function fetchManagedAgent(agentId: string): Promise<ManagedAgent> {
   const res = await apiFetch(`/v1/managed-agents/${agentId}`);
+  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  return res.json();
+}
+
+export async function updateAgentTask(
+  agentId: string,
+  taskId: string,
+  patch: { status?: string; priority?: string; description?: string },
+): Promise<AgentTask> {
+  const res = await apiFetch(`/v1/managed-agents/${agentId}/tasks/${taskId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
   if (!res.ok) throw new Error(`Failed: ${res.status}`);
   return res.json();
 }
@@ -640,8 +659,12 @@ export async function resumeManagedAgent(agentId: string): Promise<void> {
   if (!res.ok) throw new Error(`Failed: ${res.status}`);
 }
 
-export async function fetchAgentTasks(agentId: string): Promise<AgentTask[]> {
-  const res = await apiFetch(`/v1/managed-agents/${agentId}/tasks`);
+export async function fetchAgentTasks(
+  agentId: string,
+  opts: { missionId?: string } = {},
+): Promise<AgentTask[]> {
+  const query = opts.missionId ? `?mission_id=${encodeURIComponent(opts.missionId)}` : '';
+  const res = await apiFetch(`/v1/managed-agents/${agentId}/tasks${query}`);
   if (!res.ok) throw new Error(`Failed: ${res.status}`);
   const data = await res.json();
   return data.tasks || [];

@@ -5,6 +5,7 @@ import { VaultSphere } from '../components/Dashboard/VaultSphere';
 import { LiveActivityFeed } from '../components/Mission/LiveActivityFeed';
 import { MissionConsole } from '../components/Mission/MissionConsole';
 import { MissionRing } from '../components/Mission/MissionRing';
+import { MissionTasks } from '../components/Mission/MissionTasks';
 import { NeedsYou } from '../components/Mission/NeedsYou';
 import { CORE_SOURCE, registerPanel } from '../lib/panels';
 
@@ -47,6 +48,16 @@ export function registerCorePanels(): void {
     span: 1,
     order: -5,
     Component: MissionConsole,
+  });
+
+  // The work the mission breaks down into.
+  registerPanel({
+    id: 'mission-tasks',
+    title: 'Tasks',
+    source: CORE_SOURCE,
+    span: 2,
+    order: -3,
+    Component: MissionTasks,
   });
 
   // Then what is happening right now.

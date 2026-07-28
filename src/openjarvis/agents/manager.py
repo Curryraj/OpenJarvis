@@ -443,26 +443,61 @@ class AgentManager:
     # ── Task CRUD ─────────────────────────────────────────────────
 
     def create_task(
-        self, agent_id: str, description: str, status: str = "pending"
+        self,
+        agent_id: str,
+        description: str,
+        status: str = "pending",
+        *,
+        priority: str = "medium",
+        parent_id: Optional[str] = None,
+        mission_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         task_id = uuid.uuid4().hex[:12]
         now = time.time()
+        # Only top-level tasks get a number. The UI labels them TSK-n and
+        # indents sub-tasks beneath, unnumbered — numbering a child would imply
+        # an ordering it does not have.
+        seq: Optional[int] = None
+        if parent_id is None:
+            row = self._conn.execute(
+                "SELECT COALESCE(MAX(seq), 0) + 1 FROM agent_tasks WHERE agent_id = ?",
+                (agent_id,),
+            ).fetchone()
+            seq = int(row[0])
         self._conn.execute(
-            "INSERT INTO agent_tasks (id, agent_id, description, status, created_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (task_id, agent_id, description, status, now),
+            "INSERT INTO agent_tasks (id, agent_id, description, status, created_at,"
+            " priority, parent_id, mission_id, seq)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                task_id,
+                agent_id,
+                description,
+                status,
+                now,
+                priority,
+                parent_id,
+                mission_id,
+                seq,
+            ),
         )
         self._conn.commit()
         return self._get_task(task_id)  # type: ignore[return-value]
 
     def list_tasks(
-        self, agent_id: str, status: Optional[str] = None
+        self,
+        agent_id: str,
+        status: Optional[str] = None,
+        *,
+        mission_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         query = "SELECT * FROM agent_tasks WHERE agent_id = ?"
         params: List[Any] = [agent_id]
         if status:
             query += " AND status = ?"
             params.append(status)
+        if mission_id:
+            query += " AND mission_id = ?"
+            params.append(mission_id)
         query += " ORDER BY created_at DESC"
         rows = self._conn.execute(query, params).fetchall()
         return [self._row_to_task(r) for r in rows]
@@ -470,7 +505,7 @@ class AgentManager:
     def update_task(self, task_id: str, **kwargs: Any) -> Dict[str, Any]:
         sets: List[str] = []
         vals: List[Any] = []
-        for key in ("description", "status"):
+        for key in ("description", "status", "priority", "parent_id", "mission_id"):
             if key in kwargs:
                 sets.append(f"{key} = ?")
                 vals.append(kwargs[key])
@@ -950,6 +985,7 @@ class AgentManager:
     def _row_to_task(row: sqlite3.Row) -> Dict[str, Any]:
         progress_raw = row["progress_json"]
         findings_raw = row["findings_json"]
+        keys = row.keys()
         return {
             "id": row["id"],
             "agent_id": row["agent_id"],
@@ -958,6 +994,13 @@ class AgentManager:
             "progress": json.loads(progress_raw) if progress_raw else {},
             "findings": json.loads(findings_raw) if findings_raw else [],
             "created_at": row["created_at"],
+            # Read defensively: these arrived by migration, so a row written
+            # before it exists in a database opened by older code would not
+            # have them.
+            "priority": (row["priority"] if "priority" in keys else None) or "medium",
+            "parent_id": row["parent_id"] if "parent_id" in keys else None,
+            "mission_id": row["mission_id"] if "mission_id" in keys else None,
+            "seq": row["seq"] if "seq" in keys else None,
         }
 
     @staticmethod

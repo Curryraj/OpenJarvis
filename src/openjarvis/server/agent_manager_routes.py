@@ -33,11 +33,15 @@ class UpdateAgentRequest(BaseModel):
 
 class CreateTaskRequest(BaseModel):
     description: str
+    priority: str = "medium"
+    parent_id: Optional[str] = None
+    mission_id: Optional[str] = None
 
 
 class UpdateTaskRequest(BaseModel):
     description: Optional[str] = None
     status: Optional[str] = None
+    priority: Optional[str] = None
     progress: Optional[Dict[str, Any]] = None
     findings: Optional[List[Any]] = None
 
@@ -1971,14 +1975,26 @@ def create_agent_manager_router(
     # ── Tasks ────────────────────────────────────────────────
 
     @agents_router.get("/{agent_id}/tasks")
-    async def list_tasks(agent_id: str, status: Optional[str] = None):
-        return {"tasks": manager.list_tasks(agent_id, status=status)}
+    async def list_tasks(
+        agent_id: str,
+        status: Optional[str] = None,
+        mission_id: Optional[str] = None,
+    ):
+        return {
+            "tasks": manager.list_tasks(agent_id, status=status, mission_id=mission_id)
+        }
 
     @agents_router.post("/{agent_id}/tasks")
     async def create_task(agent_id: str, req: CreateTaskRequest):
         if not manager.get_agent(agent_id):
             raise HTTPException(status_code=404, detail="Agent not found")
-        return manager.create_task(agent_id, description=req.description)
+        return manager.create_task(
+            agent_id,
+            description=req.description,
+            priority=req.priority,
+            parent_id=req.parent_id,
+            mission_id=req.mission_id,
+        )
 
     @agents_router.get("/{agent_id}/tasks/{task_id}")
     async def get_task(agent_id: str, task_id: str):
@@ -1994,6 +2010,8 @@ def create_agent_manager_router(
             kwargs["description"] = req.description
         if req.status is not None:
             kwargs["status"] = req.status
+        if req.priority is not None:
+            kwargs["priority"] = req.priority
         if req.progress is not None:
             kwargs["progress"] = req.progress
         if req.findings is not None:
