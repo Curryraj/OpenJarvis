@@ -41,6 +41,11 @@ def _tool_calls_for_storage(result: Any) -> list | None:
     path produced them. ``arguments`` lives in a ToolResult's metadata rather
     than on the dataclass, and is absent for tools invoked without one.
 
+    ``latency`` is in **milliseconds**: that is what the SSE route writes and
+    what ``ToolCallCard`` reads (``latency < 1000 ? ms : s``). ``ToolResult``
+    measures in seconds, so it is converted here. Storing seconds would render
+    a 2.3-second call as "2ms".
+
     Returns ``None`` (not ``[]``) when nothing ran, since the column is
     nullable and ``store_agent_response`` treats falsy as "no tool calls".
     """
@@ -57,7 +62,7 @@ def _tool_calls_for_storage(result: Any) -> list | None:
                 "arguments": metadata.get("arguments", ""),
                 "result": getattr(tr, "content", "") or "",
                 "success": bool(getattr(tr, "success", False)),
-                "latency": float(getattr(tr, "latency_seconds", 0.0) or 0.0),
+                "latency": float(getattr(tr, "latency_seconds", 0.0) or 0.0) * 1000.0,
             }
         )
     return calls or None
@@ -92,6 +97,23 @@ class AgentExecutor:
             self._manager.update_agent(agent_id, current_activity=activity)
         except Exception:
             pass  # Non-critical
+
+    def _log_learning_event(
+        self,
+        agent_id: str,
+        event_type: str,
+        description: str,
+        data: dict,
+    ) -> None:
+        """Write one learning-log entry, never failing the tick if it can't.
+
+        Bookkeeping must not break a tick that is otherwise producing an
+        answer, so every failure here is swallowed with a warning.
+        """
+        try:
+            self._manager.add_learning_log(agent_id, event_type, description, data)
+        except Exception as exc:
+            logger.warning("Could not log %s for %s: %s", event_type, agent_id, exc)
 
     def _log_tool_activity(self, agent_id: str, calls: list | None) -> None:
         """Write a tick's tool calls to the learning log.
@@ -667,6 +689,12 @@ class AgentExecutor:
             len(input_text),
         )
         _t0 = time.time()
+        self._log_learning_event(
+            agent["id"],
+            "query_start",
+            f"Query: {input_text[:100]}",
+            {"full_query": input_text},
+        )
         result = agent_instance.run(input_text, context=agent_ctx)
 
         # Retry once if the model returned empty content (common with
@@ -683,6 +711,15 @@ class AgentExecutor:
             result = agent_instance.run(input_text, context=agent_ctx)
 
         _elapsed = time.time() - _t0
+        self._log_learning_event(
+            agent["id"],
+            "query_complete",
+            f"Completed in {_elapsed:.1f}s",
+            {
+                "response_length": len(result.content or ""),
+                "elapsed_seconds": _elapsed,
+            },
+        )
         logger.info(
             "Agent %s: agent.run() completed in %.1fs, "
             "content_len=%d, turns=%d, tokens=%s",

@@ -14,6 +14,8 @@ the same silent failure wearing a different label.
 
 from __future__ import annotations
 
+import pytest
+
 from openjarvis.agents.executor import AgentExecutor
 from openjarvis.agents.manager import AgentManager
 from openjarvis.core.events import EventBus
@@ -240,3 +242,58 @@ class TestLearningLogOnExecutorPath:
         mgr, agent_id = self._run_tick(tmp_path, _CapturingAgent)
         log = mgr.list_learning_log(agent_id)
         assert not [e for e in log if e["event_type"] in ("tool_call", "tool_result")]
+
+
+class TestLatencyAndTiming:
+    """Latency is stored in milliseconds, and a tick brackets itself.
+
+    ``latency`` is read by ToolCallCard as ``latency < 1000 ? ms : s``, and the
+    SSE route writes milliseconds. ToolResult measures seconds, so a tick that
+    stored the raw value rendered a 2.3-second call as "2ms".
+    """
+
+    def _run(self, tmp_path, agent_cls):
+        from openjarvis.core.registry import AgentRegistry
+
+        AgentRegistry.register_value("deep_research", agent_cls)
+        mgr = AgentManager(db_path=str(tmp_path / "agents.db"))
+        agent = mgr.create_agent(
+            "researcher",
+            agent_type="deep_research",
+            config={"system_prompt": "research", "tools": ["think"]},
+        )
+        mgr.send_message(agent["id"], "what did I decide?", mode="immediate")
+        executor = AgentExecutor(manager=mgr, event_bus=EventBus())
+        executor.set_system(FakeSystem(engine=FakeEngine([{"content": "ok"}])))
+        try:
+            executor.execute_tick(agent["id"])
+        except Exception:
+            pass
+        return mgr, agent["id"]
+
+    def test_latency_is_milliseconds(self, tmp_path) -> None:
+        mgr, agent_id = self._run(tmp_path, _ToolUsingAgent)
+        reply = [
+            m for m in mgr.list_messages(agent_id) if m["direction"] == "agent_to_user"
+        ][0]
+        # The fake reports 0.42 seconds.
+        assert reply["tool_calls"][0]["latency"] == pytest.approx(420.0)
+
+    def test_tick_is_bracketed_by_query_events(self, tmp_path) -> None:
+        mgr, agent_id = self._run(tmp_path, _ToolUsingAgent)
+        types = [e["event_type"] for e in mgr.list_learning_log(agent_id)]
+        assert "query_start" in types, f"no query_start in {types}"
+        assert "query_complete" in types, f"no query_complete in {types}"
+
+    def test_query_complete_records_elapsed_time(self, tmp_path) -> None:
+        mgr, agent_id = self._run(tmp_path, _ToolUsingAgent)
+        done = [
+            e
+            for e in mgr.list_learning_log(agent_id)
+            if e["event_type"] == "query_complete"
+        ]
+        assert done, "no query_complete entry"
+        data = done[0]["data"]
+        assert "elapsed_seconds" in data
+        assert data["elapsed_seconds"] >= 0
+        assert data.get("response_length") == len("answered from the vault")
