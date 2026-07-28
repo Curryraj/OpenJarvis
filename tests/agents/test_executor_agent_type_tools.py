@@ -96,3 +96,99 @@ class TestDeepResearchKnowledgeTools:
 
         names = _resolved_tool_names(executor, agent["id"])
         assert "knowledge_search" not in names
+
+
+class _ToolUsingAgent:
+    """Returns a result carrying tool_results, as a real agent would."""
+
+    accepts_tools = True
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def run(self, *args, **kwargs):
+        from openjarvis.agents._stubs import AgentResult
+        from openjarvis.core.types import ToolResult
+
+        return AgentResult(
+            content="answered from the vault",
+            tool_results=[
+                ToolResult(
+                    tool_name="knowledge_search",
+                    content="**Result 1:** [obsidian] Financial Independence Plan",
+                    success=True,
+                    latency_seconds=0.42,
+                    metadata={"arguments": '{"query": "financial independence"}'},
+                )
+            ],
+        )
+
+
+class TestToolCallPersistence:
+    """A tick that used tools must say so in the stored message.
+
+    The SSE route persists tool_calls; this path dropped them, so the cockpit
+    showed no tool activity for immediate or scheduled ticks and the
+    "did the agent actually use its tools?" question was unanswerable for
+    every tick that did not arrive over SSE.
+    """
+
+    def test_tool_calls_are_persisted(self, tmp_path) -> None:
+        from openjarvis.core.registry import AgentRegistry
+
+        AgentRegistry.register_value("deep_research", _ToolUsingAgent)
+
+        mgr = AgentManager(db_path=str(tmp_path / "agents.db"))
+        agent = mgr.create_agent(
+            "researcher",
+            agent_type="deep_research",
+            config={"system_prompt": "research", "tools": ["think"]},
+        )
+        mgr.send_message(agent["id"], "what did I decide?", mode="immediate")
+
+        executor = AgentExecutor(manager=mgr, event_bus=EventBus())
+        executor.set_system(FakeSystem(engine=FakeEngine([{"content": "ok"}])))
+        try:
+            executor.execute_tick(agent["id"])
+        except Exception:
+            pass
+
+        replies = [
+            m
+            for m in mgr.list_messages(agent["id"])
+            if m["direction"] == "agent_to_user"
+        ]
+        assert replies, "no agent response was stored"
+        calls = replies[0].get("tool_calls")
+        assert calls, f"tool_calls not persisted: {replies[0]}"
+        assert calls[0]["tool"] == "knowledge_search"
+        assert calls[0]["success"] is True
+        assert "financial independence" in calls[0]["arguments"]
+
+    def test_a_tick_with_no_tools_stores_null(self, tmp_path) -> None:
+        from openjarvis.core.registry import AgentRegistry
+
+        AgentRegistry.register_value("deep_research", _CapturingAgent)
+
+        mgr = AgentManager(db_path=str(tmp_path / "agents.db"))
+        agent = mgr.create_agent(
+            "researcher",
+            agent_type="deep_research",
+            config={"system_prompt": "research", "tools": ["think"]},
+        )
+        mgr.send_message(agent["id"], "hello", mode="immediate")
+
+        executor = AgentExecutor(manager=mgr, event_bus=EventBus())
+        executor.set_system(FakeSystem(engine=FakeEngine([{"content": "ok"}])))
+        try:
+            executor.execute_tick(agent["id"])
+        except Exception:
+            pass
+
+        replies = [
+            m
+            for m in mgr.list_messages(agent["id"])
+            if m["direction"] == "agent_to_user"
+        ]
+        if replies:
+            assert not replies[0].get("tool_calls")

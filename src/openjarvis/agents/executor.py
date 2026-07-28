@@ -33,6 +33,36 @@ _MAX_RETRIES = 3
 _AGENT_TICK_DEFAULT_MODEL = "gemma4:31b"
 
 
+def _tool_calls_for_storage(result: Any) -> list | None:
+    """Convert an ``AgentResult``'s tool results into the stored JSON shape.
+
+    Matches what the SSE route persists — ``{tool, arguments, result, success,
+    latency}`` — so the UI renders a tick's tool calls the same way whichever
+    path produced them. ``arguments`` lives in a ToolResult's metadata rather
+    than on the dataclass, and is absent for tools invoked without one.
+
+    Returns ``None`` (not ``[]``) when nothing ran, since the column is
+    nullable and ``store_agent_response`` treats falsy as "no tool calls".
+    """
+    tool_results = getattr(result, "tool_results", None) or []
+    calls = []
+    for tr in tool_results:
+        name = getattr(tr, "tool_name", "")
+        if not name:
+            continue
+        metadata = getattr(tr, "metadata", None) or {}
+        calls.append(
+            {
+                "tool": name,
+                "arguments": metadata.get("arguments", ""),
+                "result": getattr(tr, "content", "") or "",
+                "success": bool(getattr(tr, "success", False)),
+                "latency": float(getattr(tr, "latency_seconds", 0.0) or 0.0),
+            }
+        )
+    return calls or None
+
+
 class AgentExecutor:
     """Executes a single tick for a managed agent.
 
@@ -702,7 +732,17 @@ class AgentExecutor:
                 # message keeps the complete report. The old [:2000] slices
                 # double-truncated and cut findings off mid-sentence.
                 self._manager.update_summary_memory(agent_id, result.content)
-                self._manager.store_agent_response(agent_id, result.content)
+                # Persist the tick's tool calls alongside the message, matching
+                # the SSE route's shape. Without this the cockpit showed no
+                # tool activity for immediate or scheduled ticks, so "did the
+                # agent actually use its tools?" was unanswerable for every
+                # tick that did not arrive over SSE — including a tick that
+                # demonstrably searched the knowledge base and cited it.
+                self._manager.store_agent_response(
+                    agent_id,
+                    result.content,
+                    tool_calls=_tool_calls_for_storage(result),
+                )
 
             # Budget enforcement (post-tick check)
             agent_data = self._manager.get_agent(agent_id)
