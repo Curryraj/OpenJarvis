@@ -505,6 +505,68 @@ export async function fetchManagedAgent(agentId: string): Promise<ManagedAgent> 
   return res.json();
 }
 
+/** One objective, the agents on it, and what came back. */
+export interface MissionAgent {
+  agent_id: string;
+  role: string;
+  assigned_at: number;
+}
+
+export interface MissionFinding {
+  id: string;
+  agent_id: string;
+  content: string;
+  created_at: number;
+}
+
+export interface Mission {
+  id: string;
+  objective: string;
+  status: string;
+  progress: number;
+  created_at: number;
+  updated_at: number;
+  agents: MissionAgent[];
+  findings: MissionFinding[];
+}
+
+export async function fetchMissions(): Promise<Mission[]> {
+  const res = await apiFetch(`/v1/missions`);
+  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  return (await res.json()).missions || [];
+}
+
+export async function fetchMission(missionId: string): Promise<Mission> {
+  const res = await apiFetch(`/v1/missions/${missionId}`);
+  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  return res.json();
+}
+
+export async function createMission(
+  objective: string,
+  agentIds: string[] = [],
+): Promise<Mission> {
+  const res = await apiFetch(`/v1/missions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ objective, agent_ids: agentIds }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(err.detail || `Failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function runMission(missionId: string): Promise<Mission> {
+  const res = await apiFetch(`/v1/missions/${missionId}/run`, { method: 'POST' });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(err.detail || `Failed: ${res.status}`);
+  }
+  return res.json();
+}
+
 /** Why a bound tool is present, as reported by the server. */
 export type BoundToolSource = 'config' | 'agent_type' | 'mcp';
 

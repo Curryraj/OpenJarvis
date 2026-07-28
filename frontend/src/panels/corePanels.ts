@@ -3,6 +3,7 @@ import { EnergyDashboard } from '../components/Dashboard/EnergyDashboard';
 import { TraceDebugger } from '../components/Dashboard/TraceDebugger';
 import { VaultSphere } from '../components/Dashboard/VaultSphere';
 import { LiveActivityFeed } from '../components/Mission/LiveActivityFeed';
+import { MissionRing } from '../components/Mission/MissionRing';
 import { CORE_SOURCE, registerPanel } from '../lib/panels';
 
 /**
@@ -16,7 +17,17 @@ import { CORE_SOURCE, registerPanel } from '../lib/panels';
  * `order` puts the things you act on above the things you glance at.
  */
 export function registerCorePanels(): void {
-  // First, because it is the panel that answers "what is happening right now".
+  // The mission is the piece of work; everything else is context for it.
+  registerPanel({
+    id: 'mission-ring',
+    title: 'Mission',
+    source: CORE_SOURCE,
+    span: 1,
+    order: -10,
+    Component: MissionRing,
+  });
+
+  // Then what is happening right now.
   registerPanel({
     id: 'live-activity',
     title: 'Live activity',
