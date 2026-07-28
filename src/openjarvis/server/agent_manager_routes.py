@@ -596,6 +596,114 @@ def _tool_instance_name(tool: Any) -> str:
         return ""
 
 
+# Tools an agent gets purely by virtue of its ``agent_type``, independent of
+# whatever its config asked for. Keyed by type so the report can attribute each
+# bound tool to *why* it is there.
+_AGENT_TYPE_TOOLS: Dict[str, Tuple[str, ...]] = {
+    "deep_research": ("knowledge_search", "knowledge_sql", "scan_chunks", "think"),
+}
+
+
+def _describe_agent_tools(
+    agent_record: Dict[str, Any],
+    *,
+    app_state: Any = None,
+) -> Dict[str, Any]:
+    """Report which tools an agent actually holds, and why.
+
+    Reports rather than binds: it resolves *names* the same way the streaming
+    path resolves instances, without constructing anything. Constructing tools
+    opens databases and spawns clients, which a read-only status endpoint has
+    no business doing.
+
+    Each bound tool carries a ``source`` explaining its presence:
+
+    ``config``
+        named in the agent's ``config["tools"]``.
+    ``agent_type``
+        granted by the agent class itself — ``deep_research`` gets the
+        knowledge-base tools whether or not the config mentions them.
+    ``mcp``
+        discovered from a configured MCP server.
+
+    ``unresolved`` lists configured names that match nothing in the registry.
+    Those were previously dropped with a log warning and were invisible to the
+    UI, which is how a `deep_research` agent came to be configured for
+    ``web_search`` while holding none of it.
+    """
+    from openjarvis.core.registry import ChannelRegistry, ToolRegistry
+
+    _ensure_registries_populated()
+
+    config = agent_record.get("config") or {}
+    raw_tools = config.get("tools") or []
+    configured: List[str] = [t for t in raw_tools if isinstance(t, str)]
+
+    bound: List[Dict[str, str]] = []
+    unresolved: List[str] = []
+    channels: List[str] = []
+    seen: set = set()
+
+    # MCP names are resolved up front: a configured tool may be provided by an
+    # MCP server rather than the local registry, and classifying it "unresolved"
+    # on registry membership alone would contradict its own presence in `bound`.
+    mcp_names: Dict[str, Any] = {}
+    if app_state is not None:
+        try:
+            _, mcp_names = _get_mcp_tools(app_state)
+        except Exception as exc:  # pragma: no cover - depends on MCP config
+            logger.warning("MCP discovery failed building tool report: %s", exc)
+
+    def _add(name: str, source: str) -> None:
+        if name in seen:
+            return
+        if not ToolRegistry.contains(name) and name not in mcp_names:
+            return
+        bound.append({"name": name, "source": source})
+        seen.add(name)
+
+    # Tools the agent class grants on its own, listed first so that a config
+    # that also names one of them does not misattribute it to the config.
+    for name in _AGENT_TYPE_TOOLS.get(agent_record.get("agent_type", ""), ()):
+        _add(name, "agent_type")
+
+    for entry in configured:
+        if entry == "browser":
+            for sub in _BROWSER_SUB_TOOLS:
+                _add(sub, "config")
+            continue
+        # Channels are destinations for `channel_send`, not callable tools.
+        if ChannelRegistry.contains(entry):
+            channels.append(entry)
+            continue
+        if ToolRegistry.contains(entry):
+            _add(entry, "config")
+        elif entry in mcp_names:
+            # Asked for by config, supplied by MCP — attribute it to MCP, which
+            # is the fact worth knowing when it stops working.
+            _add(entry, "mcp")
+        else:
+            unresolved.append(entry)
+
+    # Remaining MCP tools the config never named. They still reach the agent.
+    for name in mcp_names:
+        if name not in seen:
+            bound.append({"name": name, "source": "mcp"})
+            seen.add(name)
+
+    return {
+        "configured": configured,
+        "bound": bound,
+        "unresolved": unresolved,
+        "channels": channels,
+        "counts": {
+            "configured": len(configured),
+            "bound": len(bound),
+            "unresolved": len(unresolved),
+        },
+    }
+
+
 def _resolve_tool_instances(
     tool_config: Any,
     *,
@@ -638,9 +746,7 @@ def _resolve_tool_instances(
             )
             seen.add(name)
         except Exception as exc:
-            logger.warning(
-                "Could not instantiate tool '%s' (%s) — dropping", name, exc
-            )
+            logger.warning("Could not instantiate tool '%s' (%s) — dropping", name, exc)
 
     for entry in tool_config:
         if not isinstance(entry, str):
@@ -2185,6 +2291,34 @@ def create_agent_manager_router(
             "messages": manager.list_messages(agent_id),
             "checkpoint": manager.get_latest_checkpoint(agent_id),
         }
+
+    @agents_router.get("/{agent_id}/tools")
+    def get_agent_tools(agent_id: str, request: Request):
+        """What this agent actually holds at run time, and why.
+
+        ``config["tools"]`` alone is not the answer: an agent type can grant
+        tools the config never mentions, MCP can add more, and a name that
+        matches nothing in the registry is dropped. Reporting only the config
+        is what let a `deep_research` agent appear to have `web_search` while
+        holding none of it.
+        """
+        agent = manager.get_agent(agent_id)
+        if agent is None:
+            raise HTTPException(status_code=404, detail="Agent not found")
+
+        report = _describe_agent_tools(agent, app_state=request.app.state)
+
+        last_call = None
+        try:
+            for entry in manager.list_learning_log(agent_id):
+                if entry.get("event_type") == "tool_call":
+                    last_call = entry
+                    break
+        except Exception as exc:  # pragma: no cover - log shape is advisory
+            logger.warning("Could not read learning log for %s: %s", agent_id, exc)
+
+        report["last_tool_call"] = last_call
+        return report
 
     # ── Learning ─────────────────────────────────────────────
 

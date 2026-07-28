@@ -505,6 +505,36 @@ export async function fetchManagedAgent(agentId: string): Promise<ManagedAgent> 
   return res.json();
 }
 
+/** Why a bound tool is present, as reported by the server. */
+export type BoundToolSource = 'config' | 'agent_type' | 'mcp';
+
+export interface BoundTool {
+  name: string;
+  source: BoundToolSource;
+}
+
+/**
+ * What an agent actually holds at run time, versus what its config asked for.
+ *
+ * `configured` is the raw `config.tools` list; `bound` is what the agent
+ * really gets, which can be larger (the agent type and MCP add tools) or
+ * smaller (`unresolved` names match nothing in the registry and are dropped).
+ */
+export interface AgentToolReport {
+  configured: string[];
+  bound: BoundTool[];
+  unresolved: string[];
+  channels: string[];
+  counts: { configured: number; bound: number; unresolved: number };
+  last_tool_call: { content?: string; created_at?: number } | null;
+}
+
+export async function fetchAgentTools(agentId: string): Promise<AgentToolReport> {
+  const res = await apiFetch(`/v1/managed-agents/${agentId}/tools`);
+  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  return res.json();
+}
+
 export async function createManagedAgent(body: {
   name: string;
   agent_type?: string;

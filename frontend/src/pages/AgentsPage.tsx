@@ -68,6 +68,7 @@ import type { ConnectRequest } from '../types/connectors';
 import { listConnectors, connectSource } from '../lib/connectors-api';
 import type { ToolCallInfo } from '../types';
 import { ToolCallCard } from '../components/Chat/ToolCallCard';
+import { AgentToolsPanel } from '../components/AgentToolsPanel';
 
 // ---------------------------------------------------------------------------
 // Status helpers
@@ -3702,6 +3703,9 @@ export function AgentsPage() {
                 </span>
               </div>
             </div>
+
+            {/* What this agent actually holds — not just what config asked for */}
+            <AgentToolsPanel agentId={selectedAgent.id} />
 
             {/* Hint for deep research agents */}
             {selectedAgent.agent_type === 'deep_research' && (
