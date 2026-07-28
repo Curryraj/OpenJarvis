@@ -2,6 +2,7 @@ import { CostComparison } from '../components/Dashboard/CostComparison';
 import { EnergyDashboard } from '../components/Dashboard/EnergyDashboard';
 import { TraceDebugger } from '../components/Dashboard/TraceDebugger';
 import { VaultSphere } from '../components/Dashboard/VaultSphere';
+import { LiveActivityFeed } from '../components/Mission/LiveActivityFeed';
 import { CORE_SOURCE, registerPanel } from '../lib/panels';
 
 /**
@@ -15,6 +16,16 @@ import { CORE_SOURCE, registerPanel } from '../lib/panels';
  * `order` puts the things you act on above the things you glance at.
  */
 export function registerCorePanels(): void {
+  // First, because it is the panel that answers "what is happening right now".
+  registerPanel({
+    id: 'live-activity',
+    title: 'Live activity',
+    source: CORE_SOURCE,
+    span: 1,
+    order: 0,
+    Component: LiveActivityFeed,
+  });
+
   registerPanel({
     id: 'energy',
     title: 'Local inference',
