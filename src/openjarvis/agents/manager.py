@@ -88,6 +88,38 @@ CREATE TABLE IF NOT EXISTS agent_learning_log (
 );
 """
 
+# A mission is one objective, the agents on it, and what came back. That shape
+# already existed implicitly in a CEO delegation chain; naming it lets the UI
+# show a piece of work rather than a list of agents. ``status`` deliberately
+# reuses the agent status vocabulary so the cockpit's existing STATUS_ICON /
+# statusColor render a mission without a second mapping.
+_CREATE_MISSIONS = """\
+CREATE TABLE IF NOT EXISTS missions (
+    id         TEXT PRIMARY KEY,
+    objective  TEXT NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'idle',
+    progress   REAL NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mission_agents (
+    mission_id  TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
+    agent_id    TEXT NOT NULL REFERENCES managed_agents(id),
+    role        TEXT NOT NULL DEFAULT '',
+    assigned_at REAL NOT NULL,
+    PRIMARY KEY (mission_id, agent_id)
+);
+CREATE TABLE IF NOT EXISTS mission_findings (
+    id         TEXT PRIMARY KEY,
+    mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
+    agent_id   TEXT NOT NULL,
+    content    TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mission_findings_mission
+    ON mission_findings (mission_id, created_at);
+"""
+
 # Rolling summary fed back into the next tick's prompt, so it stays bounded —
 # but 2000 chars clipped real research reports mid-sentence (the findings the
 # UI/CLI show come from here). 16k (~4k tokens) holds a full report while
@@ -117,6 +149,7 @@ class AgentManager:
         self._conn.executescript(_CREATE_CHECKPOINTS)
         self._conn.executescript(_CREATE_MESSAGES)
         self._conn.executescript(_CREATE_LEARNING_LOG)
+        self._conn.executescript(_CREATE_MISSIONS)
         self._conn.commit()
         # Schema migrations for runtime columns
         _MIGRATIONS = [
@@ -131,6 +164,13 @@ class AgentManager:
             "ALTER TABLE managed_agents ADD COLUMN output_tokens INTEGER DEFAULT 0",
             # JSON-encoded array of {tool, arguments, result, success, latency}
             "ALTER TABLE agent_messages ADD COLUMN tool_calls TEXT",
+            # Task columns the mission + task views need. mission_id groups a
+            # task under an objective; parent_id gives sub-tasks; seq is the
+            # per-agent number behind the TSK-n label the UI shows.
+            "ALTER TABLE agent_tasks ADD COLUMN mission_id TEXT",
+            "ALTER TABLE agent_tasks ADD COLUMN parent_id TEXT",
+            "ALTER TABLE agent_tasks ADD COLUMN priority TEXT DEFAULT 'medium'",
+            "ALTER TABLE agent_tasks ADD COLUMN seq INTEGER",
         ]
         for migration in _MIGRATIONS:
             try:
@@ -744,7 +784,144 @@ class AgentManager:
             for r in rows
         ]
 
+    # ── Missions ──────────────────────────────────────────────────
+
+    def create_mission(self, objective: str) -> Dict[str, Any]:
+        """Create a mission from an objective. Starts idle with no agents."""
+        mission_id = uuid.uuid4().hex[:12]
+        now = time.time()
+        self._conn.execute(
+            "INSERT INTO missions (id, objective, status, progress,"
+            " created_at, updated_at) VALUES (?, ?, 'idle', 0, ?, ?)",
+            (mission_id, objective, now, now),
+        )
+        self._conn.commit()
+        return self.get_mission(mission_id)  # type: ignore[return-value]
+
+    def list_missions(self, limit: int = 50) -> List[Dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT * FROM missions ORDER BY created_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [self._row_to_mission(r) for r in rows]
+
+    def get_mission(self, mission_id: str) -> Optional[Dict[str, Any]]:
+        """Return the mission with its assigned agents and findings.
+
+        Agents and findings are included because every caller so far needs
+        them together — the cockpit draws the ring and the findings panel from
+        one response, and a mission without its agents is not a useful answer.
+        """
+        row = self._conn.execute(
+            "SELECT * FROM missions WHERE id = ?", (mission_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        mission = self._row_to_mission(row)
+        mission["agents"] = [
+            {
+                "agent_id": r["agent_id"],
+                "role": r["role"],
+                "assigned_at": r["assigned_at"],
+            }
+            for r in self._conn.execute(
+                "SELECT * FROM mission_agents WHERE mission_id = ?"
+                " ORDER BY assigned_at",
+                (mission_id,),
+            ).fetchall()
+        ]
+        mission["findings"] = [
+            {
+                "id": r["id"],
+                "agent_id": r["agent_id"],
+                "content": r["content"],
+                "created_at": r["created_at"],
+            }
+            for r in self._conn.execute(
+                "SELECT * FROM mission_findings WHERE mission_id = ?"
+                " ORDER BY created_at",
+                (mission_id,),
+            ).fetchall()
+        ]
+        return mission
+
+    def assign_agent(
+        self, mission_id: str, agent_id: str, role: str = ""
+    ) -> Dict[str, Any]:
+        """Put an agent on a mission. Re-assigning updates its role."""
+        self._conn.execute(
+            "INSERT INTO mission_agents (mission_id, agent_id, role, assigned_at)"
+            " VALUES (?, ?, ?, ?)"
+            " ON CONFLICT(mission_id, agent_id) DO UPDATE SET role = excluded.role",
+            (mission_id, agent_id, role, time.time()),
+        )
+        self._touch_mission(mission_id)
+        return self.get_mission(mission_id)  # type: ignore[return-value]
+
+    def add_finding(
+        self, mission_id: str, agent_id: str, content: str
+    ) -> Dict[str, Any]:
+        finding_id = uuid.uuid4().hex[:16]
+        now = time.time()
+        self._conn.execute(
+            "INSERT INTO mission_findings (id, mission_id, agent_id, content,"
+            " created_at) VALUES (?, ?, ?, ?, ?)",
+            (finding_id, mission_id, agent_id, content, now),
+        )
+        self._touch_mission(mission_id)
+        return {
+            "id": finding_id,
+            "mission_id": mission_id,
+            "agent_id": agent_id,
+            "content": content,
+            "created_at": now,
+        }
+
+    def update_mission(
+        self,
+        mission_id: str,
+        *,
+        status: Optional[str] = None,
+        progress: Optional[float] = None,
+    ) -> Optional[Dict[str, Any]]:
+        sets: List[str] = []
+        vals: List[Any] = []
+        if status is not None:
+            sets.append("status = ?")
+            vals.append(status)
+        if progress is not None:
+            # Clamped rather than rejected: a caller reporting 1.2 means
+            # "done", and failing a mission update over a rounding error
+            # would lose the status change travelling with it.
+            sets.append("progress = ?")
+            vals.append(max(0.0, min(1.0, float(progress))))
+        if not sets:
+            return self.get_mission(mission_id)
+        sets.append("updated_at = ?")
+        vals.extend([time.time(), mission_id])
+        self._conn.execute(f"UPDATE missions SET {', '.join(sets)} WHERE id = ?", vals)
+        self._conn.commit()
+        return self.get_mission(mission_id)
+
+    def _touch_mission(self, mission_id: str) -> None:
+        self._conn.execute(
+            "UPDATE missions SET updated_at = ? WHERE id = ?",
+            (time.time(), mission_id),
+        )
+        self._conn.commit()
+
     # ── Row converters ────────────────────────────────────────────
+
+    @staticmethod
+    def _row_to_mission(row: sqlite3.Row) -> Dict[str, Any]:
+        return {
+            "id": row["id"],
+            "objective": row["objective"],
+            "status": row["status"],
+            "progress": row["progress"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
 
     @staticmethod
     def _row_to_agent(row: sqlite3.Row) -> Dict[str, Any]:

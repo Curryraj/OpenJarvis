@@ -596,6 +596,59 @@ def _tool_instance_name(tool: Any) -> str:
         return ""
 
 
+def start_immediate_tick(manager: Any, agent_id: str, app_state: Any) -> None:
+    """Run one tick for *agent_id* in a background thread.
+
+    Shared by the managed-agent message route and the mission runner so there
+    is one implementation rather than a copy per caller — tool wiring is
+    already implemented three times in this codebase and the duplication is
+    the defect, not any individual instance (upstream issue #688).
+
+    Reuses the server's engine, model and config so a tick started this way
+    behaves exactly like one started from the cockpit. Failures mark the agent
+    errored rather than dying silently in a daemon thread.
+    """
+    import threading
+    import time as _time
+
+    from openjarvis.agents.executor import AgentExecutor
+    from openjarvis.core.events import get_event_bus
+
+    engine = getattr(app_state, "engine", None)
+    model = getattr(app_state, "model", "")
+    config = getattr(app_state, "config", None)
+    trace_store = getattr(app_state, "trace_store", None)
+
+    def _tick() -> None:
+        start = _time.time()
+        logger.info("Immediate tick starting for agent %s (model=%s)", agent_id, model)
+        try:
+            executor = AgentExecutor(
+                manager=manager,
+                event_bus=get_event_bus(),
+                trace_store=trace_store,
+            )
+            executor.set_system(_make_lightweight_system(engine, model, config))
+            executor.execute_tick(agent_id)
+            logger.info(
+                "Immediate tick completed for agent %s in %.1fs",
+                agent_id,
+                _time.time() - start,
+            )
+        except Exception as exc:
+            logger.error(
+                "Immediate tick failed for agent %s: %s", agent_id, exc, exc_info=True
+            )
+            try:
+                manager.end_tick(agent_id)
+            except Exception:
+                pass
+            manager.update_agent(agent_id, status="error")
+            manager.update_summary_memory(agent_id, f"ERROR: {exc}")
+
+    threading.Thread(target=_tick, daemon=True).start()
+
+
 # Tools an agent gets purely by virtue of its ``agent_type``, independent of
 # whatever its config asked for. Keyed by type so the report can attribute each
 # bound tool to *why* it is there.
@@ -2203,72 +2256,10 @@ def create_agent_manager_router(
             return msg
 
         if not req.stream and req.mode == "immediate":
-            # Non-streaming immediate: trigger a background tick so the
-            # agent processes the message, then return the stored msg.
-            # Re-use the server's existing system (correct model/engine).
-            import threading
-            import time as _time
-
-            from openjarvis.agents.executor import AgentExecutor
-            from openjarvis.core.events import get_event_bus
-
-            _srv_engine = getattr(request.app.state, "engine", None)
-            _srv_model = getattr(request.app.state, "model", "")
-            _srv_config = getattr(request.app.state, "config", None)
-
-            def _immediate_tick():
-                _start = _time.time()
-                logger.info(
-                    "Immediate tick starting for agent %s (model=%s)",
-                    agent_id,
-                    _srv_model,
-                )
-                try:
-                    _ts2 = getattr(request.app.state, "trace_store", None)
-                    executor = AgentExecutor(
-                        manager=manager,
-                        event_bus=get_event_bus(),
-                        trace_store=_ts2,
-                    )
-                    system = _make_lightweight_system(
-                        _srv_engine,
-                        _srv_model,
-                        _srv_config,
-                    )
-                    executor.set_system(system)
-                    logger.info(
-                        "Immediate tick: system ready in %.1fs, "
-                        "executing tick for agent %s",
-                        _time.time() - _start,
-                        agent_id,
-                    )
-                    executor.execute_tick(agent_id)
-                    logger.info(
-                        "Immediate tick completed for agent %s in %.1fs",
-                        agent_id,
-                        _time.time() - _start,
-                    )
-                except Exception as exc:
-                    logger.error(
-                        "Immediate tick failed for agent %s: %s",
-                        agent_id,
-                        exc,
-                        exc_info=True,
-                    )
-                    try:
-                        manager.end_tick(agent_id)
-                    except Exception:
-                        pass
-                    manager.update_agent(agent_id, status="error")
-                    manager.update_summary_memory(
-                        agent_id,
-                        f"ERROR: {exc}",
-                    )
-
-            threading.Thread(
-                target=_immediate_tick,
-                daemon=True,
-            ).start()
+            # Non-streaming immediate: trigger a background tick so the agent
+            # processes the message, then return the stored msg. Shared with
+            # the mission runner via start_immediate_tick.
+            start_immediate_tick(manager, agent_id, request.app.state)
             return msg
 
         # --- Streaming mode: run agent and return SSE response ---

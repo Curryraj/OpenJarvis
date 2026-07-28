@@ -141,19 +141,31 @@ class TestAgentTypeToolsBypassTheRegistry:
     it gets four the moment it runs.
     """
 
-    def test_reported_even_when_absent_from_the_registry(self) -> None:
+    def test_reported_even_when_absent_from_the_registry(self, monkeypatch) -> None:
         from openjarvis.core.registry import ToolRegistry
 
-        # Simulate the server's real state: registry populated for everything
-        # except the knowledge tools, whose modules nothing has imported yet.
-        ToolRegistry.clear()
-
-        report = _describe({"tools": []}, agent_type="deep_research")
-        assert not ToolRegistry.contains("knowledge_search"), (
-            "precondition: the knowledge tools must be absent from the registry"
+        # Simulate the server's real state: the knowledge tools are missing
+        # from the registry because nothing has imported their modules yet.
+        # Patched rather than cleared — _describe_agent_tools calls
+        # _ensure_registries_populated(), which reloads from sys.modules and
+        # repopulates a cleared registry whenever another test imported them
+        # first, making a clear()-based version pass alone and fail in a suite.
+        real_contains = ToolRegistry.contains
+        knowledge = {"knowledge_search", "knowledge_sql", "scan_chunks"}
+        monkeypatch.setattr(
+            ToolRegistry,
+            "contains",
+            classmethod(
+                lambda cls, name: False if name in knowledge else real_contains(name)
+            ),
         )
+
+        assert not ToolRegistry.contains("knowledge_search"), (
+            "precondition: the knowledge tools must look absent"
+        )
+        report = _describe({"tools": []}, agent_type="deep_research")
         by_type = {t["name"] for t in report["bound"] if t["source"] == "agent_type"}
-        assert {"knowledge_search", "knowledge_sql", "scan_chunks"} <= by_type
+        assert knowledge <= by_type
 
 
 class TestMcpOptOut:

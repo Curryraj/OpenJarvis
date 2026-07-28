@@ -314,6 +314,13 @@ def create_app(
     app.include_router(upload_router)
     app.include_router(research_router)
     app.include_router(analytics_router)
+    # Missions need the same AgentManager the agent routes use; without one
+    # there are no agents to put on a mission, so the router is simply absent
+    # rather than mounted and failing on every call.
+    if agent_manager is not None:
+        from openjarvis.server.mission_routes import create_mission_router
+
+        app.include_router(create_mission_router(agent_manager))
     include_all_routes(app)
 
     # Restore SendBlue channel bindings from database on startup
