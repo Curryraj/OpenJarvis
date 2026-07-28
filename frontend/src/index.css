@@ -1,6 +1,10 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+/* Self-hosted, SIL OFL. Not a CDN link: a font request to a third party on
+ * every cockpit load would contradict the point of a local-first assistant. */
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
 @custom-variant dark (&:is(.dark *));
 
 /*
@@ -62,8 +66,13 @@
     --sidebar-width: 260px;
     --chat-max-width: 720px;
 
-    --font-display: 'Chakra Petch', 'Space Grotesk', system-ui, sans-serif;
-    --font-hud: 'IBM Plex Mono', 'SF Mono', 'JetBrains Mono', ui-monospace, monospace;
+    /* Three roles, one family. Geist and Geist Mono share a skeleton, so a
+     * mono readout sits beside sans prose without reading as a foreign object.
+     * These previously named Chakra Petch and IBM Plex Mono, which were never
+     * loaded and never referenced — every element rendered as system-ui. */
+    --font-ui: 'Geist Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --font-display: 'Geist Variable', system-ui, sans-serif;
+    --font-hud: 'Geist Mono Variable', ui-monospace, 'Cascadia Mono', Consolas, monospace;
 
     color-scheme: light;
   }
@@ -177,7 +186,7 @@
   }
 
   body {
-    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-family: var(--font-ui);
     font-weight: 400;
     line-height: 1.5;
     letter-spacing: -0.01em;
@@ -298,7 +307,7 @@
     padding: 0.15em 0.35em;
     border-radius: var(--radius-sm);
     font-size: 0.85em;
-    font-family: "SF Mono", "JetBrains Mono", "Fira Code", "Cascadia Code", monospace;
+    font-family: var(--font-hud);
   }
 
   .prose pre {
@@ -315,7 +324,7 @@
   }
 
   .prose pre code {
-    font-family: "SF Mono", "JetBrains Mono", "Fira Code", "Cascadia Code", monospace;
+    font-family: var(--font-hud);
   }
 
   .prose ul, .prose ol {
@@ -673,7 +682,8 @@
   --sidebar-ring: oklch(0.556 0 0);
 }
 @theme inline {
-  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-sans: 'Geist Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, 'Cascadia Mono', Consolas, monospace;
   /* shadcn component tokens — namespaced to avoid collision with OpenJarvis design tokens */
   --color-cn-sidebar-ring: var(--sidebar-ring);
   --color-cn-sidebar-border: var(--sidebar-border);

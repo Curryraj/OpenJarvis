@@ -240,14 +240,34 @@ function MiniStat({
     >
       <div className="flex items-center gap-1 mb-0.5">
         <Icon size={10} style={{ color: 'var(--color-accent)' }} />
-        <span className="text-[10px]" style={{ color: 'var(--color-text-tertiary)' }}>
+        <span
+          className="text-[10px] uppercase"
+          style={{
+            color: 'var(--color-text-tertiary)',
+            fontFamily: 'var(--font-hud)',
+            letterSpacing: '0.06em',
+          }}
+        >
           {label}
         </span>
       </div>
-      <div className="text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
+      {/* A readout, not prose: mono with tabular figures so a changing value
+       * does not shift the digits beside it, and the unit stays subordinate. */}
+      <div
+        className="text-sm font-semibold"
+        style={{
+          color: 'var(--color-text)',
+          fontFamily: 'var(--font-hud)',
+          fontVariantNumeric: 'tabular-nums',
+          letterSpacing: '-0.01em',
+        }}
+      >
         {value}
         {unit && (
-          <span className="text-[10px] font-normal ml-0.5" style={{ color: 'var(--color-text-tertiary)' }}>
+          <span
+            className="text-[10px] font-normal ml-0.5"
+            style={{ color: 'var(--color-text-tertiary)' }}
+          >
             {unit}
           </span>
         )}
