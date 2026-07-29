@@ -9,6 +9,7 @@ re-implement orchestration.
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Optional
 
@@ -38,9 +39,58 @@ class AddFindingRequest(BaseModel):
     content: str
 
 
+def _delegation_edges(manager, limit: int = 200) -> list[dict]:
+    """Derive who delegated to whom from recorded tool calls.
+
+    Not stored a second time: ``delegate_to_agent`` calls are already persisted
+    on the delegating agent's response, and a duplicate table would eventually
+    disagree with them. The mission ring draws a connector only where one of
+    these exists, so this is the difference between a graph and a decoration.
+
+    Tool arguments are model-authored text, so a malformed blob is skipped
+    rather than allowed to fail the request.
+    """
+    agents = manager.list_agents()
+    by_name = {a["name"]: a["id"] for a in agents}
+
+    edges: list[dict] = []
+    for agent in agents:
+        for message in manager.list_messages(agent["id"], limit=limit):
+            for call in message.get("tool_calls") or []:
+                if call.get("tool") != "delegate_to_agent":
+                    continue
+                raw = call.get("arguments")
+                try:
+                    args = raw if isinstance(raw, dict) else json.loads(raw or "{}")
+                except (ValueError, TypeError):
+                    continue
+                target = str(args.get("agent_name") or "").strip()
+                if not target:
+                    continue
+                edges.append(
+                    {
+                        "from_agent_id": agent["id"],
+                        "from_name": agent["name"],
+                        # A delegation to a since-deleted agent is still real
+                        # history, so the name survives even without an id.
+                        "to_agent_id": by_name.get(target),
+                        "to_name": target,
+                        "task": str(args.get("task") or ""),
+                        "success": bool(call.get("success")),
+                        "at": message.get("created_at"),
+                    }
+                )
+    edges.sort(key=lambda e: e["at"] or 0, reverse=True)
+    return edges
+
+
 def create_mission_router(manager) -> APIRouter:
     """Create the mission router bound to an :class:`AgentManager`."""
-    router = APIRouter(prefix="/v1/missions", tags=["missions"])
+    router = APIRouter(tags=["missions"])
+
+    @router.get("/v1/delegations")
+    def list_delegations(limit: int = 50):
+        return {"delegations": _delegation_edges(manager)[:limit]}
 
     def _require(mission_id: str):
         mission = manager.get_mission(mission_id)
@@ -48,11 +98,11 @@ def create_mission_router(manager) -> APIRouter:
             raise HTTPException(status_code=404, detail="Mission not found")
         return mission
 
-    @router.get("")
+    @router.get("/v1/missions")
     def list_missions(limit: int = 50):
         return {"missions": manager.list_missions(limit=limit)}
 
-    @router.post("")
+    @router.post("/v1/missions")
     def create_mission(req: CreateMissionRequest):
         objective = req.objective.strip()
         if not objective:
@@ -68,31 +118,31 @@ def create_mission_router(manager) -> APIRouter:
             manager.assign_agent(mission["id"], agent_id)
         return manager.get_mission(mission["id"])
 
-    @router.get("/{mission_id}")
+    @router.get("/v1/missions/{mission_id}")
     def get_mission(mission_id: str):
         return _require(mission_id)
 
-    @router.patch("/{mission_id}")
+    @router.patch("/v1/missions/{mission_id}")
     def update_mission(mission_id: str, req: UpdateMissionRequest):
         _require(mission_id)
         return manager.update_mission(
             mission_id, status=req.status, progress=req.progress
         )
 
-    @router.post("/{mission_id}/agents")
+    @router.post("/v1/missions/{mission_id}/agents")
     def assign_agent(mission_id: str, req: AssignAgentRequest):
         _require(mission_id)
         if manager.get_agent(req.agent_id) is None:
             raise HTTPException(status_code=404, detail="Agent not found")
         return manager.assign_agent(mission_id, req.agent_id, role=req.role)
 
-    @router.post("/{mission_id}/findings")
+    @router.post("/v1/missions/{mission_id}/findings")
     def add_finding(mission_id: str, req: AddFindingRequest):
         _require(mission_id)
         manager.add_finding(mission_id, req.agent_id, req.content)
         return _require(mission_id)
 
-    @router.post("/{mission_id}/run")
+    @router.post("/v1/missions/{mission_id}/run")
     def run_mission(mission_id: str, request: Request):
         """Hand the objective to the mission's lead agent and run it.
 

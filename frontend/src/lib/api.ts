@@ -549,6 +549,23 @@ export interface Mission {
   findings: MissionFinding[];
 }
 
+/** A recorded delegate_to_agent call, derived rather than stored twice. */
+export interface Delegation {
+  from_agent_id: string;
+  from_name: string;
+  to_agent_id: string | null;
+  to_name: string;
+  task: string;
+  success: boolean;
+  at: number;
+}
+
+export async function fetchDelegations(): Promise<Delegation[]> {
+  const res = await apiFetch(`/v1/delegations`);
+  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  return (await res.json()).delegations || [];
+}
+
 export async function fetchMissions(): Promise<Mission[]> {
   const res = await apiFetch(`/v1/missions`);
   if (!res.ok) throw new Error(`Failed: ${res.status}`);

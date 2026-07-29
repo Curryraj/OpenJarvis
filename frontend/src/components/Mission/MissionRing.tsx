@@ -3,7 +3,9 @@ import { agentColor } from '../../lib/agentHue';
 import {
   fetchManagedAgents,
   fetchMission,
+  fetchDelegations,
   fetchMissions,
+  type Delegation,
   type ManagedAgent,
   type Mission,
 } from '../../lib/api';
@@ -17,10 +19,10 @@ import { SphereCanvas } from './SphereCanvas';
  * reference images merged rather than one demoted to a side panel. It reacts
  * to live agent events, so a still sphere means an idle system.
  *
- * Deliberately no edges yet: a connector line should only be drawn where a
- * real delegate_to_agent call exists, and inventing one would be the
- * prettiest lie in the product. Agents render unconnected until that data is
- * wired, which is the honest signal.
+ * Edges are evidence. A connector is drawn only where a real
+ * delegate_to_agent call exists, derived from persisted tool calls — never
+ * from proximity or assumption. Agents with no delegation between them render
+ * unconnected, and that absence is the honest signal.
  */
 
 const SIZE = 380;
@@ -48,6 +50,7 @@ function nodePosition(index: number, total: number) {
 export function MissionRing() {
   const [mission, setMission] = useState<Mission | null>(null);
   const [agents, setAgents] = useState<ManagedAgent[]>([]);
+  const [delegations, setDelegations] = useState<Delegation[]>([]);
   const [lastActivity, setLastActivity] = useState(0);
   const [, setTick] = useState(0);
 
@@ -76,9 +79,32 @@ export function MissionRing() {
     };
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetchDelegations()
+      .then((d) => {
+        if (!cancelled) setDelegations(d);
+      })
+      // No delegations is the same as none drawn — an empty ring is honest.
+      .catch(() => {
+        if (!cancelled) setDelegations([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   useAgentEvents(ALL_AGENTS, (event: AgentEvent) => {
     if (event.type === 'tool_call_start' || event.type === 'agent_tick_start') {
       setLastActivity(Date.now());
+    }
+    // A delegation only becomes visible once the delegating turn is stored.
+    if (event.type === 'agent_tick_end') {
+      fetchDelegations()
+        .then(setDelegations)
+        .catch(() => {
+          /* keep whatever is already drawn */
+        });
     }
   });
 
@@ -97,6 +123,27 @@ export function MissionRing() {
 
   const objective = mission?.objective ?? '';
   const missionAgents = mission?.agents ?? [];
+
+  // Only edges between two agents actually on this ring can be drawn — an
+  // endpoint with nowhere to land would have to be invented a position.
+  const edges = useMemo(() => {
+    const onRing = new Map(missionAgents.map((a, i) => [a.agent_id, i]));
+    const seen = new Set<string>();
+    return delegations
+      .filter((d) => {
+        if (!d.to_agent_id) return false;
+        if (!onRing.has(d.from_agent_id) || !onRing.has(d.to_agent_id)) return false;
+        const key = `${d.from_agent_id}->${d.to_agent_id}`;
+        if (seen.has(key)) return false; // newest wins; the list is newest-first
+        seen.add(key);
+        return true;
+      })
+      .map((d) => ({
+        ...d,
+        from: nodePosition(onRing.get(d.from_agent_id)!, missionAgents.length),
+        to: nodePosition(onRing.get(d.to_agent_id!)!, missionAgents.length),
+      }));
+  }, [delegations, missionAgents]);
 
   return (
     <div
@@ -167,6 +214,48 @@ export function MissionRing() {
             {objective || 'No missions yet'}
           </p>
         </div>
+
+        {/* Delegation edges, under the nodes. Dotted, labelled with the task
+            that flowed — reference 3's connectors, drawn only from evidence. */}
+        {edges.length > 0 ? (
+          <svg
+            className="absolute inset-0 pointer-events-none"
+            width={SIZE}
+            height={SIZE}
+            aria-hidden="true"
+          >
+            {edges.map((e) => {
+              const midX = (e.from.x + e.to.x) / 2;
+              const midY = (e.from.y + e.to.y) / 2;
+              return (
+                <g key={`${e.from_agent_id}-${e.to_agent_id}`}>
+                  <line
+                    x1={e.from.x}
+                    y1={e.from.y}
+                    x2={e.to.x}
+                    y2={e.to.y}
+                    stroke={agentColor(e.from_agent_id)}
+                    strokeWidth={1}
+                    strokeDasharray="3 4"
+                    opacity={0.75}
+                  />
+                  <text
+                    x={midX}
+                    y={midY - 4}
+                    textAnchor="middle"
+                    style={{
+                      fill: 'var(--color-text-tertiary)',
+                      fontFamily: 'var(--font-hud)',
+                      fontSize: 9,
+                    }}
+                  >
+                    {e.task.length > 22 ? `${e.task.slice(0, 22)}…` : e.task}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        ) : null}
 
         {/* Agents around the ring. */}
         {missionAgents.map((assigned, index) => {
