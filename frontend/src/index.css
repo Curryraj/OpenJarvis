@@ -27,10 +27,12 @@
     --color-text-tertiary: #a1a1aa;
     --color-text-inverse: #fafafa;
 
-    --color-accent: #0891b2;
-    --color-accent-hover: #0e7490;
-    --color-accent-subtle: rgba(8, 145, 178, 0.08);
-    --color-accent-glow: rgba(8, 145, 178, 0.25);
+    /* Same action orange, darkened for a white ground: #f97316 with white
+     * text is ~3.2:1 and fails; #c2410c reaches ~5.9:1. */
+    --color-accent: #c2410c;
+    --color-accent-hover: #9a3412;
+    --color-accent-subtle: rgba(194, 65, 12, 0.09);
+    --color-accent-glow: rgba(194, 65, 12, 0.25);
 
     --color-accent-amber: #f59e0b;
     --color-accent-amber-hover: #d97706;
@@ -44,11 +46,24 @@
     --color-warning: #ca8a04;
     --color-error: #dc2626;
 
+    /* Sphere keeps reference 2's blues in both themes — it is an object, not
+     * a surface, so it does not invert. */
+    --color-sphere-core: #2f6bff;
+    --color-sphere-mid: #b445ff;
+    --color-sphere-edge: #22d3ee;
+
+    /* Reference 3's cream card is an inversion against dark. On a light
+     * ground there is nothing to invert, so it becomes a warm surface that
+     * still separates a finding from the page. */
+    --color-insight-bg: #faf7f0;
+    --color-insight-text: #1a1a17;
+    --color-insight-muted: #56534a;
+
     --color-code-bg: #f4f4f5;
     --color-input-bg: #ffffff;
     --color-input-border: #d4d4d8;
 
-    --color-user-bubble: #0891b2;
+    --color-user-bubble: #c2410c;
     --color-user-bubble-text: #ffffff;
     --color-on-accent: #ffffff;
     --color-disabled-bg: #e4e4e7;
@@ -78,11 +93,11 @@
   }
 
   .dark {
-    --color-bg: #050506;
-    --color-bg-secondary: #121214;
-    --color-bg-tertiary: #18181b;
-    --color-surface: #121214;
-    --color-sidebar: rgba(12, 12, 14, 0.72);
+    --color-bg: #06070b;
+    --color-bg-secondary: #10131a;
+    --color-bg-tertiary: #171b24;
+    --color-surface: #10131a;
+    --color-sidebar: rgba(10, 12, 18, 0.74);
     --color-border: rgba(255, 255, 255, 0.09);
     --color-border-subtle: rgba(255, 255, 255, 0.05);
 
@@ -91,10 +106,13 @@
     --color-text-tertiary: #5c5c63;
     --color-text-inverse: #0a0a0b;
 
-    --color-accent: #c026d3;
-    --color-accent-hover: #e879f9;
-    --color-accent-subtle: rgba(192, 38, 211, 0.1);
-    --color-accent-glow: rgba(192, 38, 211, 0.3);
+    /* Action orange, from reference 1 — the accent is what you act on (its
+     * checked checkbox), not decoration. Replaces a magenta that appeared in
+     * none of the references. */
+    --color-accent: #f97316;
+    --color-accent-hover: #fb923c;
+    --color-accent-subtle: rgba(249, 115, 22, 0.12);
+    --color-accent-glow: rgba(249, 115, 22, 0.28);
 
     --color-accent-amber: #f5a524;
     --color-accent-amber-hover: #fbbf24;
@@ -107,6 +125,19 @@
     --color-success: #3ddc97;
     --color-warning: #f5a524;
     --color-error: #ff6b6b;
+
+    /* Sphere, from reference 2 — deliberately NOT the accent. That reference
+     * is blue through magenta to cyan; tying it to the accent would have
+     * turned it orange and lost the one thing that image is. */
+    --color-sphere-core: #2f6bff;
+    --color-sphere-mid: #b445ff;
+    --color-sphere-edge: #22d3ee;
+
+    /* Inverted card, from reference 3 — cream on dark, the highest-contrast
+     * moment in that image, reserved for findings worth reading. */
+    --color-insight-bg: #f5f2ea;
+    --color-insight-text: #1a1a17;
+    --color-insight-muted: #56534a;
 
     --color-code-bg: #0c121a;
     --color-input-bg: #0c121a;
@@ -126,11 +157,11 @@
 
   @media (prefers-color-scheme: dark) {
     :root:not(.light) {
-      --color-bg: #050506;
-      --color-bg-secondary: #121214;
-      --color-bg-tertiary: #18181b;
-      --color-surface: #121214;
-      --color-sidebar: rgba(12, 12, 14, 0.72);
+      --color-bg: #06070b;
+      --color-bg-secondary: #10131a;
+      --color-bg-tertiary: #171b24;
+      --color-surface: #10131a;
+      --color-sidebar: rgba(10, 12, 18, 0.74);
       --color-border: rgba(255, 255, 255, 0.09);
       --color-border-subtle: rgba(255, 255, 255, 0.05);
 
@@ -139,10 +170,10 @@
       --color-text-tertiary: #5c5c63;
       --color-text-inverse: #0a0a0b;
 
-      --color-accent: #c026d3;
-      --color-accent-hover: #e879f9;
-      --color-accent-subtle: rgba(192, 38, 211, 0.1);
-      --color-accent-glow: rgba(192, 38, 211, 0.3);
+      --color-accent: #f97316;
+      --color-accent-hover: #fb923c;
+      --color-accent-subtle: rgba(249, 115, 22, 0.12);
+      --color-accent-glow: rgba(249, 115, 22, 0.28);
 
       --color-accent-amber: #f5a524;
       --color-accent-amber-hover: #fbbf24;
@@ -155,6 +186,14 @@
       --color-success: #3ddc97;
       --color-warning: #f5a524;
       --color-error: #ff6b6b;
+
+      --color-sphere-core: #2f6bff;
+      --color-sphere-mid: #b445ff;
+      --color-sphere-edge: #22d3ee;
+
+      --color-insight-bg: #f5f2ea;
+      --color-insight-text: #1a1a17;
+      --color-insight-muted: #56534a;
 
       --color-code-bg: #0c121a;
       --color-input-bg: #0c121a;
@@ -198,7 +237,9 @@
 
   ::selection {
     background-color: var(--color-accent);
-    color: white;
+    /* White on the orange accent is ~3.2:1. on-accent is the value picked to
+     * sit on it in each theme. */
+    color: var(--color-on-accent);
   }
 
   ::-webkit-scrollbar {

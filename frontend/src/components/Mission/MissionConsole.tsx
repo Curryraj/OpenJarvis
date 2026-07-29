@@ -176,13 +176,16 @@ export function MissionConsole() {
         ) : (
           <ul className="flex flex-col gap-2">
             {findings.map((f) => (
+              // Reference 3 inverts its insight cards — cream on dark, the
+              // highest-contrast moment in that image. Reserved for findings,
+              // which are the thing you actually stop to read.
               <li
                 key={f.id}
                 className="text-xs rounded-md p-2"
                 style={{
-                  background: 'var(--color-bg)',
-                  border: '1px solid var(--color-border-subtle)',
-                  color: 'var(--color-text-secondary)',
+                  background: 'var(--color-insight-bg)',
+                  color: 'var(--color-insight-text)',
+                  border: '1px solid transparent',
                 }}
               >
                 {f.content}

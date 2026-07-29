@@ -82,8 +82,16 @@ export function SphereCanvas({
     };
     mediaQuery.addEventListener('change', onMotionPreferenceChange);
 
-    const accent =
-      getComputedStyle(canvas).getPropertyValue('--color-accent').trim() || '#c026d3';
+    // Reference 2's sphere runs blue → magenta → cyan; depth picks the stop,
+    // so the far side reads cool and the near side lights up. Deliberately
+    // independent of --color-accent: tying it to the accent turned the whole
+    // thing one flat colour, which is the one thing that image is not.
+    const styles = getComputedStyle(canvas);
+    const stops = [
+      styles.getPropertyValue('--color-sphere-core').trim() || '#2f6bff',
+      styles.getPropertyValue('--color-sphere-mid').trim() || '#b445ff',
+      styles.getPropertyValue('--color-sphere-edge').trim() || '#22d3ee',
+    ];
 
     const dpr = window.devicePixelRatio || 1;
     canvas.width = size * dpr;
@@ -112,7 +120,8 @@ export function SphereCanvas({
 
         ctx.beginPath();
         ctx.arc(px, py, 0.6 + depth * (1.1 + boost * 0.8), 0, Math.PI * 2);
-        ctx.fillStyle = accent;
+        // Depth selects the stop: back half blue, equator magenta, front cyan.
+        ctx.fillStyle = stops[Math.min(stops.length - 1, Math.floor(depth * stops.length))];
         ctx.globalAlpha = Math.min(1, 0.15 + depth * (0.55 + boost * 0.35));
         ctx.fill();
       }
