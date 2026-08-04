@@ -40,6 +40,7 @@ class MemoryService:
         *,
         event_bus: EventBus | None = None,
         max_queue: int = 256,
+        memory_backend: Any | None = None,
     ) -> None:
         self._store = store
         self._extractor = extractor
@@ -48,6 +49,13 @@ class MemoryService:
         self._queue: "queue.Queue[Any]" = queue.Queue(maxsize=max(1, max_queue))
         self._thread: Optional[threading.Thread] = None
         self._running = threading.Event()
+        # Optional retrievable store (e.g. FAISSMemory) to fold captured
+        # facts into at write time. Without this, a fact written here to
+        # the JSONL store is invisible to memory_search/memory_retrieve
+        # until something separately re-indexes the JSONL file (previously
+        # only scripts/refresh_memory.py did that, manually/on a schedule)
+        # — see _index_fact below, which is what closes that loop.
+        self._memory_backend = memory_backend
 
     # -- lifecycle ----------------------------------------------------------
 
@@ -158,10 +166,39 @@ class MemoryService:
     def _process(self, job: Any) -> None:
         user_text, assistant_text = job
         facts = self._extractor.extract(user_text, assistant_text)
-        if facts:
-            stored = self._store.add_many(facts, source="auto")
-            if stored:
-                logger.debug("Memory service stored %d new fact(s)", stored)
+        if not facts:
+            return
+        stored = 0
+        for text in facts:
+            if self._store.add(text, source="auto"):
+                stored += 1
+                self._index_fact(text)
+        if stored:
+            logger.debug("Memory service stored %d new fact(s)", stored)
+
+    def _index_fact(self, text: str) -> None:
+        """Fold a newly-captured fact into the retrievable memory backend.
+
+        Mirrors the shape scripts/refresh_memory.py uses for the same facts
+        (source="memory_fact", metadata kind="captured_fact") so a later
+        full refresh from that script produces equivalent entries rather
+        than a divergent format. Best-effort: a backend hiccup here must
+        never take down the extraction worker (same policy as the rest of
+        this loop — see _loop's except clause).
+        """
+        if self._memory_backend is None:
+            return
+        try:
+            self._memory_backend.store(
+                text,
+                source="memory_fact",
+                metadata={"kind": "captured_fact"},
+            )
+            save = getattr(self._memory_backend, "save", None)
+            if callable(save):
+                save()
+        except Exception:  # noqa: BLE001 — indexing must not break capture
+            logger.debug("Failed to index captured fact into memory backend", exc_info=True)
 
     # -- store passthroughs -------------------------------------------------
 
@@ -181,6 +218,7 @@ def build_memory_service(
     default_model: str = "",
     *,
     event_bus: EventBus | None = None,
+    memory_backend: Any | None = None,
 ) -> Optional[MemoryService]:
     """Build a :class:`MemoryService` from config, or ``None`` if disabled.
 
@@ -210,7 +248,9 @@ def build_memory_service(
         max_facts=getattr(mem, "max_facts", 1000),
     )
     extractor = FactExtractor(engine, model)
-    return MemoryService(store, extractor, event_bus=event_bus)
+    return MemoryService(
+        store, extractor, event_bus=event_bus, memory_backend=memory_backend
+    )
 
 
 def publish_completed_exchange(

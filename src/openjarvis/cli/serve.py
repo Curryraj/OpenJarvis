@@ -24,6 +24,60 @@ from openjarvis.intelligence import (
 
 logger = logging.getLogger(__name__)
 
+# Tool spec names that need a live MemoryBackend injected after construction
+# (mirrors the "retrieval"/"memory_*" match in AgentExecutor._inject_tool_deps,
+# agents/executor.py — that injection only runs for managed agents driven
+# through the executor, never for the primary/channel agents built inline
+# below, which is why memory_search silently no-op'd with "No memory backend
+# configured" even when it was in an agent's tool list).
+_MEMORY_TOOL_PREFIX = "memory_"
+
+_MEMORY_TOOL_SYSTEM_HINT = (
+    "You have a memory_search tool that can look up durable facts the user "
+    "has told you to remember, including ones from earlier conversations you "
+    "cannot otherwise see in this chat. When the user asks you to recall "
+    "something they previously told you, or references information you do "
+    "not have in the visible conversation, call memory_search with a query "
+    "before answering — never guess or claim not to know without searching "
+    "first."
+)
+
+
+def _inject_memory_backend(tools: list, memory_backend: object | None) -> None:
+    """Wire ``memory_backend`` into any memory_* tool instance's ``_backend``.
+
+    The tool-instantiation loop in ``serve()`` builds every tool with its
+    bare no-arg constructor (``tool_cls()``), so a ``MemorySearchTool`` (or
+    any other storage tool) never receives a backend unless something does
+    this afterwards. Mutates ``tools`` in place; safe to call with
+    ``memory_backend=None`` (tools then keep reporting "No memory backend
+    configured", same behaviour as before this helper existed).
+    """
+    for tool in tools:
+        name = getattr(getattr(tool, "spec", None), "name", "")
+        if (name == "retrieval" or name.startswith(_MEMORY_TOOL_PREFIX)) and hasattr(
+            tool, "_backend"
+        ):
+            tool._backend = memory_backend
+
+
+def _system_prompt_with_memory_hint(base_prompt: str, tools: list) -> str | None:
+    """Return an augmented system prompt when a memory tool is bound, else None.
+
+    qwen2.5:7b (this project's default local model) is documented elsewhere
+    in this repo (os/TEAM.md's Researcher/web_search findings) as unreliable
+    at spontaneously calling a bound tool unless told to by name in the
+    prompt. The identity-only default system prompt never mentions tools at
+    all, so even a correctly-wired memory_search tool tends not to get
+    called on a plain "what did I tell you to remember?"-shaped question.
+    Returns ``None`` (meaning: caller should not override the prompt) when
+    no memory tool is present, so agents without memory tools are unaffected.
+    """
+    names = {getattr(getattr(t, "spec", None), "name", "") for t in tools}
+    if not (names & {"memory_search", "memory_retrieve"}):
+        return None
+    return f"{(base_prompt or '').strip()}\n\n{_MEMORY_TOOL_SYSTEM_HINT}".strip()
+
 
 def _unique_model_ids(model_ids: list[str]) -> list[str]:
     """Return model ids in first-seen order without duplicates."""
@@ -265,6 +319,34 @@ def serve(
         )
         sys.exit(1)
 
+    # Set up memory backend for context injection AND for on-demand memory_*
+    # tools (memory_search etc.). Built unconditionally whenever the
+    # configured backend is reachable — deliberately NOT gated on
+    # ``config.agent.context_from_memory``. That flag controls a different
+    # thing: whether retrieved context gets blindly auto-injected into every
+    # turn (routes.py's /v1/chat/completions still checks it for that, and
+    # still defaults to off — see os/TEAM.md "Memory: on-demand, not
+    # auto-injected"). Gating the *backend object's existence* on the same
+    # flag was a bug: with auto-inject off (the documented, intended state),
+    # the backend was never constructed at all, so every agent's memory_search
+    # tool always reported "No memory backend configured" regardless of
+    # whether it was in the agent's tool list. Building it here just makes
+    # the retrievable store available; nothing about auto-injection changes.
+    memory_backend = None
+    try:
+        import openjarvis.tools.storage  # noqa: F401
+        from openjarvis.core.registry import MemoryRegistry
+
+        mem_key = config.memory.default_backend
+        if MemoryRegistry.contains(mem_key):
+            memory_backend = MemoryRegistry.create(
+                mem_key,
+                db_path=config.memory.db_path,
+            )
+            console.print("  Memory:    [cyan]active[/cyan]")
+    except Exception as exc:
+        logger.debug("Memory backend init failed: %s", exc)
+
     # Resolve agent
     agent = None
     agent_key = agent_name or config.server.agent
@@ -295,7 +377,14 @@ def serve(
                     from openjarvis.core.registry import ToolRegistry
                     from openjarvis.tools._stubs import BaseTool
 
-                    _DEFAULT_TOOLS = {"think", "calculator", "web_search"}
+                    # memory_search included so a fresh install (no explicit
+                    # config.agent.tools override) can retrieve captured
+                    # facts/notes on demand — see os/TEAM.md "Memory:
+                    # on-demand, not auto-injected". Installs with an
+                    # explicit `tools =` string in config.toml (like this
+                    # one) must list memory_search there themselves; this
+                    # fallback only applies when that setting is unset.
+                    _DEFAULT_TOOLS = {"think", "calculator", "web_search", "memory_search"}
                     configured = config.agent.tools
                     if configured:
                         if isinstance(configured, list):
@@ -338,8 +427,22 @@ def serve(
                                 tools.append(t)
                                 existing.add(t.spec.name)
 
+                    # Wire the live memory backend into any memory_* tool
+                    # instance (they're constructed with their bare no-arg
+                    # constructor above, so without this they always report
+                    # "No memory backend configured") and, if a memory tool
+                    # ended up bound, nudge the model to actually call it —
+                    # see the helpers' docstrings near the top of this file
+                    # for why both steps are needed.
+                    _inject_memory_backend(tools, memory_backend)
+
                     if tools:
                         agent_kwargs["tools"] = tools
+                        hint_prompt = _system_prompt_with_memory_hint(
+                            config.agent.default_system_prompt, tools
+                        )
+                        if hint_prompt:
+                            agent_kwargs["system_prompt"] = hint_prompt
                     # Reuse these for the scheduler's ToolExecutor (#263).
                     resolved_tools = tools
 
@@ -399,7 +502,12 @@ def serve(
                         from openjarvis.core.registry import ToolRegistry
                         from openjarvis.tools._stubs import BaseTool
 
-                        _DEFAULT_TOOLS = {"think", "calculator", "web_search"}
+                        _DEFAULT_TOOLS = {
+                            "think",
+                            "calculator",
+                            "web_search",
+                            "memory_search",
+                        }
                         configured = config.agent.tools
                         if configured:
                             if isinstance(configured, list):
@@ -441,6 +549,10 @@ def serve(
                                 if t.spec.name not in _existing:
                                     _channel_tools.append(t)
                                     _existing.add(t.spec.name)
+                        # Same backend-injection gap as the primary agent's
+                        # tool loop above — without this the channel agent's
+                        # memory_search would also always no-op.
+                        _inject_memory_backend(_channel_tools, memory_backend)
                         # Hold a reference at module / function scope —
                         # the channel agent is constructed inside
                         # JarvisSystem below; we extend its lifetime by
@@ -475,25 +587,15 @@ def serve(
     # Create app
     from openjarvis.server.app import create_app
 
-    # Set up memory backend for context injection. Built before the scheduler
-    # block so the executor's JarvisSystem can reference it (#263).
-    memory_backend = None
-    if config.agent.context_from_memory:
-        try:
-            import openjarvis.tools.storage  # noqa: F401
-            from openjarvis.core.registry import MemoryRegistry
-
-            mem_key = config.memory.default_backend
-            if MemoryRegistry.contains(mem_key):
-                memory_backend = MemoryRegistry.create(
-                    mem_key,
-                    db_path=config.memory.db_path,
-                )
-                console.print("  Memory:    [cyan]active[/cyan]")
-        except Exception as exc:
-            logger.debug("Memory backend init failed: %s", exc)
+    # memory_backend was built earlier (before agent resolution) so both the
+    # primary agent's memory_* tools and the scheduler's executor can share
+    # it (#263) — see the comment at its construction site above.
 
     # Automatic long-term memory service (background fact extraction).
+    # Passing memory_backend lets the service fold each captured fact into
+    # the same retrievable store at write time, instead of that only ever
+    # happening via a separate manual/scheduled refresh script — see
+    # memory/service.py's _index_fact for what this closes the loop on.
     memory_service = None
     try:
         from openjarvis.memory import build_memory_service
@@ -503,6 +605,7 @@ def serve(
             engine,
             model_name,
             event_bus=bus,
+            memory_backend=memory_backend,
         )
         if memory_service is not None:
             memory_service.start()

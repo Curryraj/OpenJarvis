@@ -231,6 +231,251 @@ class TestMemoryServiceWiring:
         assert resp.status_code == 200
 
 
+class _FakeMemoryBackend:
+    """Minimal MemoryBackend stand-in — records retrieve() calls."""
+
+    def __init__(self, results=None):
+        self._results = results or []
+        self.retrieve_calls: list[str] = []
+
+    def retrieve(self, query, *, top_k=5, **kwargs):
+        self.retrieve_calls.append(query)
+        return list(self._results)
+
+
+def _config_without_auto_inject():
+    """A config with context_from_memory explicitly off — the documented
+    default in the shipped config.toml (os/TEAM.md "Memory: on-demand, not
+    auto-injected"), even though the JarvisConfig code default is True."""
+    cfg = _test_config()
+    cfg.agent.context_from_memory = False
+    return cfg
+
+
+class TestOnDemandMemoryRetrieval:
+    """Regression: the web cockpit's plain Chat page only ever streams
+    (frontend/src/lib/sse.ts hardcodes ``stream: true``, no toggle), and
+    ``_handle_stream`` bypasses the agent entirely by its own docstring —
+    so a fact captured by the auto-fact service was unreachable from that
+    page no matter how the in-process ``agent`` was configured, since a
+    streamed request never consults it. These tests exercise the on-demand
+    replacement in ``routes.py`` (``_retrieve_memory_on_demand``), which
+    gives the model one bounded, non-streamed decision turn with only
+    ``memory_search`` bound before the real streamed answer begins.
+    """
+
+    @staticmethod
+    def _decision_engine(tool_calls=None):
+        """An engine whose generate() (the decision call) returns the given
+        tool_calls, and whose stream() records the messages it was given."""
+        engine = _make_engine()
+        engine.generate.return_value = {
+            "content": "",
+            "tool_calls": tool_calls or [],
+        }
+        captured: dict = {}
+
+        async def mock_stream(messages, *, model, temperature=0.7, max_tokens=1024, **kwargs):
+            captured["messages"] = list(messages)
+            for token in ["ok"]:
+                yield token
+
+        engine.stream = mock_stream
+        engine._captured = captured
+        return engine
+
+    def test_streaming_folds_in_results_when_model_calls_memory_search(self):
+        from openjarvis.tools.storage._stubs import RetrievalResult
+
+        backend = _FakeMemoryBackend(
+            results=[
+                RetrievalResult(
+                    content="test canary phrase is purple giraffe 7742",
+                    score=0.91,
+                    source="memory_fact",
+                    metadata={},
+                )
+            ]
+        )
+        engine = self._decision_engine(
+            tool_calls=[
+                {
+                    "id": "call_1",
+                    "name": "memory_search",
+                    "arguments": '{"query": "canary phrase"}',
+                }
+            ]
+        )
+        app = create_app(
+            engine,
+            "test-model",
+            config=_config_without_auto_inject(),
+            memory_backend=backend,
+        )
+        client = TestClient(app)
+
+        resp = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "what's my canary phrase?"}],
+                "stream": True,
+            },
+        )
+
+        assert resp.status_code == 200
+        assert backend.retrieve_calls == ["canary phrase"]
+        streamed_contents = [m.content for m in engine._captured["messages"]]
+        assert any("purple giraffe 7742" in c for c in streamed_contents)
+
+    def test_streaming_leaves_messages_unchanged_when_model_declines(self):
+        backend = _FakeMemoryBackend(results=[])
+        engine = self._decision_engine(tool_calls=[])  # model calls nothing
+        app = create_app(
+            engine,
+            "test-model",
+            config=_config_without_auto_inject(),
+            memory_backend=backend,
+        )
+        client = TestClient(app)
+
+        resp = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "what's 2 + 2?"}],
+                "stream": True,
+            },
+        )
+
+        assert resp.status_code == 200
+        assert backend.retrieve_calls == []
+        # Only the identity system prompt (_ensure_identity_prompt) plus the
+        # original user turn — no memory-search results message appended.
+        streamed_contents = [m.content for m in engine._captured["messages"]]
+        assert streamed_contents[-1] == "what's 2 + 2?"
+        assert len(streamed_contents) == 2
+
+    def test_no_memory_backend_is_a_noop(self):
+        """No memory_backend configured at all — must not error, and the
+        decision call must never be attempted (nothing to search)."""
+        engine = self._decision_engine()
+        app = create_app(
+            engine,
+            "test-model",
+            config=_config_without_auto_inject(),
+            # memory_backend omitted -> None
+        )
+        client = TestClient(app)
+
+        resp = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "hello"}],
+                "stream": True,
+            },
+        )
+
+        assert resp.status_code == 200
+        engine.generate.assert_not_called()
+
+    def test_non_streaming_without_agent_uses_on_demand_retrieval(self):
+        from openjarvis.tools.storage._stubs import RetrievalResult
+
+        backend = _FakeMemoryBackend(
+            results=[
+                RetrievalResult(
+                    content="likes hiking", score=0.8, source="memory_fact", metadata={}
+                )
+            ]
+        )
+        engine = _make_engine(content="final answer")
+        engine.generate.return_value = {
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "name": "memory_search",
+                    "arguments": '{"query": "hobbies"}',
+                }
+            ],
+        }
+        app = create_app(
+            engine,
+            "test-model",
+            config=_config_without_auto_inject(),
+            memory_backend=backend,
+            # agent omitted -> None, so on-demand retrieval should run
+        )
+        client = TestClient(app)
+
+        resp = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "what do I like?"}],
+            },
+        )
+
+        assert resp.status_code == 200
+        assert backend.retrieve_calls == ["hobbies"]
+
+    def test_non_streaming_with_agent_skips_on_demand_retrieval(self):
+        """When an in-process agent exists (non-streaming path), it already
+        owns memory_search via its own tool-calling loop — the on-demand
+        decision call here would be redundant, so it must not run."""
+        backend = _FakeMemoryBackend()
+        engine = _make_engine()
+        agent = _make_agent(content="agent reply")
+        app = create_app(
+            engine,
+            "test-model",
+            agent=agent,
+            config=_config_without_auto_inject(),
+            memory_backend=backend,
+        )
+        client = TestClient(app)
+
+        resp = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "what do I like?"}],
+            },
+        )
+
+        assert resp.status_code == 200
+        engine.generate.assert_not_called()
+        assert backend.retrieve_calls == []
+
+    def test_decision_call_failure_falls_back_gracefully(self):
+        """A broken engine/backend during the decision step must not break
+        the actual chat response."""
+        backend = _FakeMemoryBackend()
+        engine = _make_engine()
+        engine.generate.side_effect = RuntimeError("engine unavailable")
+        app = create_app(
+            engine,
+            "test-model",
+            config=_config_without_auto_inject(),
+            memory_backend=backend,
+        )
+        client = TestClient(app)
+
+        resp = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "hello"}],
+                "stream": True,
+            },
+        )
+
+        assert resp.status_code == 200
+        assert "data:" in resp.text
+
+
 class TestChatCompletions:
     def test_basic_completion(self, client):
         resp = client.post(

@@ -566,7 +566,10 @@ class TestLightweightSystemEngineResolution:
 
     @staticmethod
     def _cfg(preferred, default):
-        # context_from_memory absent on .agent -> memory backend resolves to None
+        # No .memory attribute at all -> _resolve_memory_backend's try/except
+        # catches the AttributeError and resolves to None (no longer gated on
+        # config.agent.context_from_memory — see _resolve_memory_backend's
+        # docstring for why that gate was removed).
         return SimpleNamespace(
             intelligence=SimpleNamespace(preferred_engine=preferred),
             engine=SimpleNamespace(default=default, ollama=SimpleNamespace(host="")),

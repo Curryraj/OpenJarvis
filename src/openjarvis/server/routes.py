@@ -91,6 +91,101 @@ def _ensure_identity_prompt(messages: list[Message], app_config) -> list[Message
     return [Message(role=Role.SYSTEM, content=prompt), *messages]
 
 
+_MEMORY_DECISION_SYSTEM_PROMPT = (
+    "Decide whether answering the user's last message requires recalling "
+    "something they told you to remember in an earlier conversation — a "
+    "fact, preference, name, or phrase that is not visible anywhere in the "
+    "messages below. If so, call memory_search with a short query "
+    "describing what to look up. If the visible messages already contain "
+    "everything needed, or the request needs no recalled information, do "
+    "not call any tool."
+)
+
+
+def _retrieve_memory_on_demand(
+    engine: Any,
+    model: str,
+    messages: list[Message],
+    memory_backend: Any,
+) -> list[Message]:
+    """Give the model one bounded chance to pull from memory, on demand.
+
+    ``/v1/chat/completions`` with ``stream=True`` — the web cockpit's plain
+    Chat page's *only* mode (``frontend/src/lib/sse.ts`` hardcodes
+    ``stream: true``, no toggle) — streams straight from ``engine.stream()``
+    via ``_handle_stream``, which by its own docstring bypasses the agent /
+    tool-calling machinery entirely for real-time token output. That means
+    a fact captured by the auto-fact service (``memory_facts.jsonl``) was
+    unreachable from that page no matter how the in-process ``agent``
+    object was configured, because streamed requests never consult it.
+
+    This is the on-demand analogue of an agent's ``memory_search`` tool,
+    adapted to a flow that can't interleave a live tool call mid-stream: one
+    short, non-streamed decision turn with only ``memory_search`` bound and
+    a hint to use it when the user references something told to the
+    assistant before. Only if the model actually calls it are results
+    folded in as an extra system message ahead of the real (streamed)
+    generation — this is deliberately NOT a blind top-K auto-inject (the
+    behaviour ``config.agent.context_from_memory`` turned off for burying
+    unrelated turns under irrelevant retrieved context; see os/TEAM.md
+    "Memory: on-demand, not auto-injected"). Best-effort: any failure here
+    must never block the user's actual answer, so it always falls back to
+    returning ``messages`` unchanged.
+    """
+    if memory_backend is None or not messages:
+        return messages
+    try:
+        import json as _json
+
+        from openjarvis.tools.storage_tools import MemorySearchTool
+
+        tool = MemorySearchTool(backend=memory_backend)
+        decision_messages = [
+            Message(role=Role.SYSTEM, content=_MEMORY_DECISION_SYSTEM_PROMPT),
+            *messages,
+        ]
+        result = engine.generate(
+            decision_messages,
+            model=model,
+            temperature=0.0,
+            max_tokens=200,
+            tools=[tool.to_openai_function()],
+        )
+        raw_calls = (result or {}).get("tool_calls") or []
+        if not raw_calls:
+            return messages
+
+        args_raw = raw_calls[0].get("arguments", "{}")
+        try:
+            args = (
+                _json.loads(args_raw) if isinstance(args_raw, str) else (args_raw or {})
+            )
+        except (TypeError, ValueError):
+            args = {}
+        query = str((args or {}).get("query", "")).strip()
+        if not query:
+            return messages
+
+        tool_result = tool.execute(query=query, top_k=(args or {}).get("top_k", 5))
+        if not tool_result.success or not tool_result.content:
+            return messages
+
+        context_message = Message(
+            role=Role.SYSTEM,
+            content=(
+                f"Memory search results for {query!r} — use only what is "
+                f"actually relevant, ignore the rest:\n{tool_result.content}"
+            ),
+        )
+        return [*messages, context_message]
+    except Exception:
+        logging.getLogger("openjarvis.server").debug(
+            "On-demand memory retrieval failed",
+            exc_info=True,
+        )
+        return messages
+
+
 @router.post("/v1/chat/completions")
 async def chat_completions(request_body: ChatCompletionRequest, request: Request):
     """Handle chat completion requests (streaming and non-streaming)."""
@@ -148,6 +243,46 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         except Exception:
             logging.getLogger("openjarvis.server").debug(
                 "Memory context injection failed",
+                exc_info=True,
+            )
+    elif (
+        memory_backend is not None
+        and request_body.messages
+        and (request_body.stream or agent is None)
+    ):
+        # The on-demand replacement for the blind top-K inject above.
+        # Only reached when context_from_memory is off (the documented
+        # default — see os/TEAM.md) or a memory backend exists without it.
+        # Runs for streaming requests unconditionally (that path never
+        # touches `agent`, so this is the only chance a streamed reply gets
+        # to retrieve anything — see _retrieve_memory_on_demand's docstring)
+        # and for non-streaming requests only when there's no `agent` to
+        # already handle memory_search itself (avoids a redundant second
+        # decision call on the path that's already correctly wired).
+        try:
+            messages = _to_messages(request_body.messages)
+            enriched = await asyncio.to_thread(
+                _retrieve_memory_on_demand,
+                engine,
+                model,
+                messages,
+                memory_backend,
+            )
+            if len(enriched) > len(messages):
+                from openjarvis.server.models import ChatMessage
+
+                request_body.messages = [
+                    ChatMessage(
+                        role=msg.role.value,
+                        content=msg.content,
+                        name=msg.name,
+                        tool_call_id=getattr(msg, "tool_call_id", None),
+                    )
+                    for msg in enriched
+                ]
+        except Exception:
+            logging.getLogger("openjarvis.server").debug(
+                "On-demand memory retrieval dispatch failed",
                 exc_info=True,
             )
 

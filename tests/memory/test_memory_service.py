@@ -206,3 +206,111 @@ def test_build_memory_service_falls_back_to_default_model(tmp_path):
     )
     svc = build_memory_service(cfg, object(), "active-model")
     assert isinstance(svc, MemoryService)
+
+
+def test_build_memory_service_passes_memory_backend_through(tmp_path):
+    """build_memory_service must forward memory_backend into MemoryService
+    so captured facts can be folded into the shared retrievable store."""
+    cfg = SimpleNamespace(
+        memory=StorageConfig(
+            enabled=True,
+            extraction_model="qwen3:14b",
+            facts_path=str(tmp_path / "facts.jsonl"),
+        )
+    )
+    backend = FakeMemoryBackend()
+    svc = build_memory_service(cfg, object(), "fallback-model", memory_backend=backend)
+    assert isinstance(svc, MemoryService)
+    assert svc._memory_backend is backend
+
+
+class FakeMemoryBackend:
+    """Records store()/save() calls, mirroring FAISSMemory's write API."""
+
+    def __init__(self, *, raise_on_store=False):
+        self.stored: list[tuple[str, str, dict]] = []
+        self.save_calls = 0
+        self._raise_on_store = raise_on_store
+
+    def store(self, content, *, source="", metadata=None):
+        if self._raise_on_store:
+            raise RuntimeError("backend unavailable")
+        self.stored.append((content, source, dict(metadata or {})))
+        return f"doc-{len(self.stored)}"
+
+    def save(self):
+        self.save_calls += 1
+
+
+class TestWriteTimeFactIndexing:
+    """Regression: a captured fact must become retrievable in the same
+    running process, not only after a separate manual/scheduled reindex
+    (previously only scripts/refresh_memory.py folded memory_facts.jsonl
+    into the FAISS store — the framework never did this itself)."""
+
+    def test_new_fact_is_indexed_into_memory_backend(self, tmp_path):
+        backend = FakeMemoryBackend()
+        extractor = FakeExtractor(["User's test canary phrase is purple giraffe 7742"])
+        store = LocalFactStore(tmp_path / "facts.jsonl")
+        svc = MemoryService(store, extractor, memory_backend=backend)
+        svc.start()
+        try:
+            assert svc.submit("remember my canary phrase", "Noted.") is True
+            assert _wait_until(lambda: len(backend.stored) == 1)
+            content, source, metadata = backend.stored[0]
+            assert content == "User's test canary phrase is purple giraffe 7742"
+            # Same shape scripts/refresh_memory.py uses for these facts, so a
+            # later full rebuild produces equivalent entries.
+            assert source == "memory_fact"
+            assert metadata == {"kind": "captured_fact"}
+            assert backend.save_calls == 1
+        finally:
+            svc.stop()
+
+    def test_duplicate_fact_is_not_reindexed(self, tmp_path):
+        """LocalFactStore dedupes; a fact already on disk must not be
+        re-pushed into the backend on a repeat extraction."""
+        backend = FakeMemoryBackend()
+        extractor = FakeExtractor(["User likes hiking"])
+        store = LocalFactStore(tmp_path / "facts.jsonl")
+        svc = MemoryService(store, extractor, memory_backend=backend)
+        svc.start()
+        try:
+            assert svc.submit("I love hiking", "Nice!") is True
+            assert _wait_until(lambda: len(backend.stored) == 1)
+            assert svc.submit("I still love hiking", "Great!") is True
+            assert _wait_until(lambda: len(extractor.calls) == 2)
+            time.sleep(0.1)  # let a second (wrongly-indexed) write show up if buggy
+            assert len(backend.stored) == 1
+        finally:
+            svc.stop()
+
+    def test_no_backend_configured_still_stores_fact_locally(self, tmp_path):
+        """memory_backend is optional — omitting it must not change the
+        existing JSONL-store-only behaviour (back-compat)."""
+        extractor = FakeExtractor(["User likes jazz"])
+        svc = _service(tmp_path, extractor)
+        svc.start()
+        try:
+            assert svc.submit("I like jazz", "Noted.") is True
+            assert _wait_until(lambda: svc.fact_count() == 1)
+        finally:
+            svc.stop()
+
+    def test_backend_indexing_failure_does_not_break_fact_capture(self, tmp_path):
+        """A broken/unavailable memory backend must degrade gracefully —
+        the fact still lands in the local JSONL store, and the worker
+        thread must survive (same best-effort policy as extraction
+        failures)."""
+        backend = FakeMemoryBackend(raise_on_store=True)
+        extractor = FakeExtractor(["User likes tea"])
+        store = LocalFactStore(tmp_path / "facts.jsonl")
+        svc = MemoryService(store, extractor, memory_backend=backend)
+        svc.start()
+        try:
+            assert svc.submit("I like tea", "Noted.") is True
+            assert _wait_until(lambda: svc.fact_count() == 1)
+            assert svc.is_running is True
+            assert [f.text for f in svc.list_facts()] == ["User likes tea"]
+        finally:
+            svc.stop()

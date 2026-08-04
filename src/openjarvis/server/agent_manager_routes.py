@@ -78,9 +78,18 @@ def _resolve_memory_backend(config: Any) -> Any:
 
     Mirrors serve.py's setup so an agent tick that runs through the server
     can actually use its memory_* tools. Returns None (so the tools degrade
-    gracefully) when memory context is disabled or the backend can't load.
+    gracefully) when the backend can't load.
+
+    Deliberately NOT gated on ``config.agent.context_from_memory`` — that
+    flag controls whether retrieved context gets auto-injected into every
+    turn (a different, intentionally-off-by-default behaviour; see
+    os/TEAM.md "Memory: on-demand, not auto-injected"). Gating backend
+    *construction* on it too was a bug: with auto-inject off, CEO/
+    second-brain/Researcher/Coder's memory_search tools all silently
+    resolved to no backend and reported "No memory backend configured"
+    even though they were correctly listed in each agent's tools.
     """
-    if config is None or not getattr(config.agent, "context_from_memory", False):
+    if config is None:
         return None
     try:
         import openjarvis.tools.storage  # noqa: F401
