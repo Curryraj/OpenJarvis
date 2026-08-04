@@ -1,10 +1,14 @@
 """Add a team member cleanly.  usage:
     uv run python scripts/new_agent.py <name> <type> [model] ["role description"]
 e.g.
-    uv run python scripts/new_agent.py Researcher deep_research qwen2.5:7b "Digs my notes + web, writes a researched summary."
+    uv run python scripts/new_agent.py Researcher deep_research gpt-oss-120b "Digs my notes + web, writes a researched summary."
 
-Creates (or updates) a persistent agent and pins model=qwen2.5:7b so the tick
-actually runs — the framework otherwise pins the uninstalled 'gemma4:31b'.
+Creates (or updates) a persistent agent and pins a real, working model so the
+tick actually runs — the framework otherwise pins the uninstalled 'gemma4:31b'.
+[model] defaults to config.toml's [intelligence] default_model (whatever
+engine is currently configured — was Ollama's qwen2.5:7b, now FreeLLMAPI's
+gpt-oss-120b, see openjarvis.md memory 2026-08-05) so this script doesn't need
+editing again the next time the default model changes.
 
 Role is stored in config["role"], NOT summary_memory — summary_memory gets
 overwritten with the agent's last actual response after every tick, so it
@@ -20,10 +24,11 @@ if len(sys.argv) < 3:
     print(__doc__); raise SystemExit(1)
 
 name, atype = sys.argv[1], sys.argv[2]
-model = sys.argv[3] if len(sys.argv) > 3 else "qwen2.5:7b"
-role = sys.argv[4] if len(sys.argv) > 4 else ""
 
 cfg = load_config()
+model = sys.argv[3] if len(sys.argv) > 3 else cfg.intelligence.default_model
+role = sys.argv[4] if len(sys.argv) > 4 else ""
+
 db = cfg.agent_manager.db_path or str(get_config_dir() / "agents.db")
 mgr = AgentManager(db_path=db)
 
