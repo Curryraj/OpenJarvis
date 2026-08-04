@@ -121,13 +121,18 @@ struct BootPlan {
 const CUSTOM_FALLBACK_ENGINE: &str = "lmstudio";
 
 /// Decide what to launch/pull/serve from the inference config + system RAM.
+/// `config_toml_default_model` is config.toml's `[intelligence] default_model`
+/// (read by the caller — I/O stays out of this function so it remains pure
+/// and unit-testable). It is only consulted when `cfg.model` is unset, so an
+/// explicit Tauri-side pin (inference.json) always wins.
 /// Pure: no I/O, no spawning.
-fn boot_plan(cfg: &InferenceConfig, ram_gb: f64) -> BootPlan {
+fn boot_plan(cfg: &InferenceConfig, ram_gb: f64, config_toml_default_model: Option<&str>) -> BootPlan {
     match cfg.kind {
         SourceKind::Ollama => {
             let model = cfg
                 .model
                 .clone()
+                .or_else(|| config_toml_default_model.map(|m| m.to_string()))
                 .unwrap_or_else(|| default_local_model(ram_gb).to_string());
             BootPlan {
                 launch_ollama: true,
@@ -919,7 +924,8 @@ fn check_jarvis_port_available() -> Result<(), String> {
 async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     // Decide the inference source (default Ollama) before launching anything.
     let cfg = read_inference_config();
-    let plan = boot_plan(&cfg, total_ram_gb());
+    let config_toml_default_model = read_config_toml_default_model();
+    let plan = boot_plan(&cfg, total_ram_gb(), config_toml_default_model.as_deref());
     {
         let mut s = status.lock().await;
         s.source = match cfg.kind {
@@ -2275,6 +2281,39 @@ fn read_inference_config() -> InferenceConfig {
     }
 }
 
+/// Path to the CLI/server config (~/.openjarvis/config.toml) — this is the
+/// file `jarvis serve` actually reads (see `set_engine_host_in_config` below).
+fn config_toml_path() -> std::path::PathBuf {
+    std::path::PathBuf::from(home_dir())
+        .join(".openjarvis")
+        .join("config.toml")
+}
+
+/// Extract `[intelligence] default_model` from config.toml text, if the file
+/// parses and the key is present and non-blank. Any parse error or missing
+/// key yields None — a broken/absent config.toml must never block boot; the
+/// caller falls back to the RAM-based model ladder.
+fn parse_config_toml_default_model(text: &str) -> Option<String> {
+    let doc = text.parse::<toml_edit::DocumentMut>().ok()?;
+    let model = doc.get("intelligence")?.get("default_model")?.as_str()?;
+    let trimmed = model.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// Read config.toml's `[intelligence] default_model`, if set. This is the
+/// model the CLI/server is configured to use; the desktop app falls back to
+/// it when inference.json (the Tauri-only config) doesn't pin its own model,
+/// so a user who only ever configured the CLI doesn't get a silently
+/// different model auto-downloaded on first desktop launch.
+fn read_config_toml_default_model() -> Option<String> {
+    let text = std::fs::read_to_string(config_toml_path()).ok()?;
+    parse_config_toml_default_model(&text)
+}
+
 /// Write the inference config to disk (pretty JSON).
 fn write_inference_config(cfg: &InferenceConfig) -> Result<(), String> {
     let path = inference_config_path();
@@ -2871,9 +2910,10 @@ mod tests {
         boot_plan, default_local_model, format_extension_import_failure,
         format_missing_rust_toolchain, format_port_unavailable, format_uv_sync_failure,
         format_uv_sync_spawn_error, matching_installed_model, model_names_match, normalize_host,
-        parse_inference_config, parse_ollama_model_names, preferred_installed_model,
-        should_persist_resolved_model, startup_installed_model, upsert_engine_host,
-        uv_sync_stderr_tail, InferenceConfig, SourceKind, DESKTOP_UV_SYNC_COMMAND,
+        parse_config_toml_default_model, parse_inference_config, parse_ollama_model_names,
+        preferred_installed_model, should_persist_resolved_model, startup_installed_model,
+        upsert_engine_host, uv_sync_stderr_tail, InferenceConfig, SourceKind,
+        DESKTOP_UV_SYNC_COMMAND,
     };
     use std::path::Path;
 
@@ -3117,7 +3157,7 @@ mod tests {
     #[test]
     fn boot_plan_ollama_launches_and_pulls_one_model() {
         let cfg = InferenceConfig { kind: SourceKind::Ollama, ..Default::default() };
-        let plan = boot_plan(&cfg, 16.0);
+        let plan = boot_plan(&cfg, 16.0, None);
         assert!(plan.launch_ollama);
         assert_eq!(plan.model_to_pull.as_deref(), Some("qwen3.5:4b"));
         assert!(plan.engine_host.is_none());
@@ -3132,8 +3172,64 @@ mod tests {
             model: Some("qwen3.5:9b".into()),
             ..Default::default()
         };
-        let plan = boot_plan(&cfg, 16.0);
+        let plan = boot_plan(&cfg, 16.0, None);
         assert_eq!(plan.model_to_pull.as_deref(), Some("qwen3.5:9b"));
+    }
+
+    #[test]
+    fn boot_plan_ollama_uses_config_toml_default_model_when_inference_json_unset() {
+        // inference.json has no model configured (the Tauri app was never
+        // touched), but config.toml has [intelligence] default_model set (the
+        // user configured the CLI/server). Boot must resolve to that model
+        // instead of silently guessing from the RAM ladder.
+        let cfg = InferenceConfig { kind: SourceKind::Ollama, ..Default::default() };
+        let plan = boot_plan(&cfg, 16.0, Some("qwen2.5:7b"));
+        assert_eq!(plan.model_to_pull.as_deref(), Some("qwen2.5:7b"));
+        assert!(plan.serve_args.windows(2).any(|w| w == ["--model", "qwen2.5:7b"]));
+    }
+
+    #[test]
+    fn boot_plan_ollama_prefers_inference_json_pin_over_config_toml_default_model() {
+        // An explicit Tauri-side choice (inference.json) must not be
+        // overridden by config.toml, even when config.toml has its own value.
+        let cfg = InferenceConfig {
+            kind: SourceKind::Ollama,
+            model: Some("qwen3.5:9b".into()),
+            ..Default::default()
+        };
+        let plan = boot_plan(&cfg, 16.0, Some("qwen2.5:7b"));
+        assert_eq!(plan.model_to_pull.as_deref(), Some("qwen3.5:9b"));
+    }
+
+    #[test]
+    fn boot_plan_ollama_falls_back_to_ram_ladder_when_config_toml_has_no_model_either() {
+        let cfg = InferenceConfig { kind: SourceKind::Ollama, ..Default::default() };
+        let plan = boot_plan(&cfg, 16.0, None);
+        assert_eq!(plan.model_to_pull.as_deref(), Some("qwen3.5:4b"));
+    }
+
+    #[test]
+    fn parse_config_toml_default_model_reads_intelligence_section() {
+        let text = "[intelligence]\ndefault_model = \"qwen2.5:7b\"\n";
+        assert_eq!(
+            parse_config_toml_default_model(text).as_deref(),
+            Some("qwen2.5:7b")
+        );
+    }
+
+    #[test]
+    fn parse_config_toml_default_model_ignores_missing_blank_or_garbage() {
+        assert_eq!(parse_config_toml_default_model(""), None);
+        assert_eq!(parse_config_toml_default_model("not toml {{"), None);
+        assert_eq!(parse_config_toml_default_model("[intelligence]\n"), None);
+        assert_eq!(
+            parse_config_toml_default_model("[intelligence]\ndefault_model = \"  \"\n"),
+            None
+        );
+        assert_eq!(
+            parse_config_toml_default_model("[engine]\ndefault = \"ollama\"\n"),
+            None
+        );
     }
 
     #[test]
@@ -3144,7 +3240,7 @@ mod tests {
             host: Some("http://localhost:1234".into()),
             engine: Some("lmstudio".into()),
         };
-        let plan = boot_plan(&cfg, 16.0);
+        let plan = boot_plan(&cfg, 16.0, None);
         assert!(!plan.launch_ollama);
         assert!(plan.model_to_pull.is_none());
         assert_eq!(
@@ -3163,7 +3259,7 @@ mod tests {
             host: Some("http://h:1".into()),
             engine: None,
         };
-        let plan = boot_plan(&cfg, 16.0);
+        let plan = boot_plan(&cfg, 16.0, None);
         assert_eq!(plan.engine_host.as_ref().unwrap().0, "lmstudio");
         assert!(plan.serve_args.windows(2).any(|w| w == ["--engine", "lmstudio"]));
     }
@@ -3177,7 +3273,7 @@ mod tests {
             host: None,
             engine: Some("lmstudio".into()),
         };
-        let plan = boot_plan(&cfg, 16.0);
+        let plan = boot_plan(&cfg, 16.0, None);
         assert!(plan.engine_host.is_none());
     }
 
@@ -3185,7 +3281,7 @@ mod tests {
     fn boot_plan_ollama_uses_fallback_model_on_low_ram() {
         // Below the smallest model's min_ram → default_local_model → FALLBACK_MODEL.
         let cfg = InferenceConfig { kind: SourceKind::Ollama, ..Default::default() };
-        let plan = boot_plan(&cfg, 1.0);
+        let plan = boot_plan(&cfg, 1.0, None);
         assert_eq!(plan.model_to_pull.as_deref(), Some(super::FALLBACK_MODEL));
     }
 
