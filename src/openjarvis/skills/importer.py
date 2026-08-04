@@ -3,6 +3,9 @@
 Steps performed by ``import_skill``:
 
 1. Parse the source SKILL.md through SkillParser (strict + tolerant).
+1b. Vet content: invisible/suspicious Unicode scan + local-model
+    classification (fail-closed; skip via allow_unsafe=True). See
+    docs/superpowers/specs/2026-08-04-skill-vetting-design.md.
 2. Translate tool references in the markdown body via ToolTranslator.
 3. Decide on scripts (default-skip; opt-in via with_scripts=True).
 4. Write to disk at <target_root>/<source>/<name>/:
@@ -19,7 +22,7 @@ import shutil
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List
+from typing import TYPE_CHECKING, List, Optional
 
 import yaml
 
@@ -27,6 +30,11 @@ from openjarvis.core.paths import get_config_dir
 from openjarvis.skills.parser import SkillParser
 from openjarvis.skills.sources.base import ResolvedSkill
 from openjarvis.skills.tool_translator import ToolTranslator
+from openjarvis.skills.vetting import classify_skill_content, scan_unicode
+
+if TYPE_CHECKING:
+    from openjarvis.core.config import JarvisConfig
+    from openjarvis.engine._stubs import InferenceEngine
 
 # Subdirectories of a skill that are always copied (never gated by --with-scripts)
 COPIED_SUBDIRS = ("references", "assets", "templates")
@@ -43,6 +51,7 @@ class ImportResult:
     untranslated_tools: List[str] = field(default_factory=list)
     scripts_imported: bool = False
     warnings: List[str] = field(default_factory=list)
+    vetting_findings: List[str] = field(default_factory=list)
 
 
 class SkillImporter:
@@ -53,12 +62,22 @@ class SkillImporter:
         parser: SkillParser,
         tool_translator: ToolTranslator,
         target_root: Path | None = None,
+        *,
+        vetting_engine: Optional["InferenceEngine"] = None,
+        vetting_model: str | None = None,
+        vetting_config: Optional["JarvisConfig"] = None,
     ) -> None:
         self._parser = parser
         self._translator = tool_translator
         if target_root is None:
             target_root = get_config_dir() / "skills"
         self._target_root = Path(target_root)
+        # Injectable for classify_skill_content(); production default (None)
+        # falls back to real engine discovery. Tests inject a fake engine so
+        # they don't depend on a real model being loaded.
+        self._vetting_engine = vetting_engine
+        self._vetting_model = vetting_model
+        self._vetting_config = vetting_config
 
     def import_skill(
         self,
@@ -66,11 +85,18 @@ class SkillImporter:
         *,
         with_scripts: bool = False,
         force: bool = False,
+        allow_unsafe: bool = False,
     ) -> ImportResult:
         """Install *resolved* into ``<target_root>/<source>/<name>/``.
 
+        Unless ``allow_unsafe=True``, the SKILL.md frontmatter + body is
+        vetted (invisible/suspicious Unicode scan + local-model content
+        classification) before anything is written to disk; any finding
+        blocks the install (``result.success = False``,
+        ``result.vetting_findings`` populated).
+
         Returns an :class:`ImportResult` with status, paths, translated
-        tools, untranslated tools, and warnings.
+        tools, untranslated tools, warnings, and vetting findings.
         """
         result = ImportResult()
         target_dir = self._target_root / resolved.source / resolved.name
@@ -94,12 +120,21 @@ class SkillImporter:
                 return result
 
         try:
-            frontmatter, body = self._read_skill_md(source_md)
+            frontmatter, body, fm_text = self._read_skill_md(source_md)
             self._parser.parse_frontmatter(frontmatter, markdown_content=body)
         except Exception as exc:
             result.success = False
             result.warnings.append(f"Parse error: {exc}")
             return result
+
+        # 1b. Vet content (fail-closed unless allow_unsafe=True)
+        if not allow_unsafe:
+            findings = self._vet_content(fm_text, body)
+            if findings:
+                result.success = False
+                result.vetting_findings = findings
+                result.warnings.extend(findings)
+                return result
 
         # 2. Translate tool references
         translated_body, untranslated = self._translator.translate_markdown(body)
@@ -145,15 +180,20 @@ class SkillImporter:
     # Helpers
     # ------------------------------------------------------------------
 
-    def _read_skill_md(self, path: Path) -> tuple[dict, str]:
-        """Parse a SKILL.md file into (frontmatter dict, markdown body)."""
+    def _read_skill_md(self, path: Path) -> tuple[dict, str, str]:
+        """Parse a SKILL.md file into (frontmatter dict, markdown body, raw frontmatter text).
+
+        The raw frontmatter text (as opposed to the parsed dict) is what
+        ``_vet_content`` scans for invisible Unicode -- a value could be
+        dropped or normalized during YAML parsing, which would hide a finding.
+        """
         raw = path.read_text(encoding="utf-8")
         if not raw.startswith("---"):
-            return {}, raw
+            return {}, raw, ""
         rest = raw[3:].lstrip("\n")
         end = rest.find("\n---")
         if end == -1:
-            return {}, raw
+            return {}, raw, ""
         fm_text = rest[:end]
         body = rest[end + 4 :].lstrip("\n")
         try:
@@ -162,7 +202,30 @@ class SkillImporter:
                 fm = {}
         except yaml.YAMLError:
             fm = {}
-        return fm, body
+        return fm, body, fm_text
+
+    def _vet_content(self, fm_text: str, body: str) -> List[str]:
+        """Run both vetting checks over *fm_text* + *body*.
+
+        Returns combined human-readable findings (empty = clean). Both
+        checks always run (rather than short-circuiting on the first
+        finding) so ``result.vetting_findings`` reflects everything that
+        was wrong, not just the first thing found.
+        """
+        findings: List[str] = list(scan_unicode(fm_text)) + list(scan_unicode(body))
+
+        verdict = classify_skill_content(
+            body,
+            model=self._vetting_model,
+            engine=self._vetting_engine,
+            config=self._vetting_config,
+        )
+        if verdict.verdict != "safe":
+            findings.append(
+                f"Content classifier flagged skill as {verdict.verdict}: {verdict.reason}"
+            )
+
+        return findings
 
     def _render_skill_md(self, frontmatter: dict, body: str) -> str:
         """Re-serialize a SKILL.md file from frontmatter dict + body."""

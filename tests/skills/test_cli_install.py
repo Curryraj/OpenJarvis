@@ -67,8 +67,19 @@ class TestCliInstallE2E:
                     )
 
                 with patch.object(_SI, "__init__", patched_init):
+                    # --allow-unsafe: this test exercises the install
+                    # pipeline's tool-translation/copy plumbing, not content
+                    # vetting; classify_skill_content's default engine
+                    # discovery would otherwise try to reach a real local
+                    # engine and fail-closed-block the install in CI.
                     result = CliRunner().invoke(
-                        cli, ["skill", "install", "hermes:research-skill"]
+                        cli,
+                        [
+                            "skill",
+                            "install",
+                            "hermes:research-skill",
+                            "--allow-unsafe",
+                        ],
                     )
 
         assert result.exit_code == 0, result.output
