@@ -2,45 +2,20 @@ import { useState, useEffect, useCallback } from 'react';
 import type React from 'react';
 import { invoke } from '@tauri-apps/api/core';
 
+import { stepDurationMs, stepFields, traceTotalMs, type Trace, type TraceStep } from '@/lib/traces';
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-interface TraceStepData {
-  model?: string;
-  tokens?: number;
-  tool?: string;
-  input?: string;
-  output?: string;
-  backend?: string;
-  results?: number;
-  policy?: string;
-  [key: string]: unknown;
-}
-
-interface TraceStep {
-  step_type: string;
-  duration_ms: number;
-  data: TraceStepData;
-}
-
-interface TraceSummary {
-  id: string;
-  query: string;
-  steps: TraceStep[];
-  created_at: string;
-}
+// fetch_traces / fetch_trace are pass-throughs to /v1/traces (src-tauri/src/lib.rs),
+// so the desktop shell sees exactly the same wire shape as the web Hub.
 
 interface TraceListResponse {
-  traces: TraceSummary[];
+  traces: Trace[];
 }
 
-interface TraceDetail {
-  id: string;
-  query: string;
-  steps: TraceStep[];
-  created_at?: string;
-}
+type TraceDetail = Trace;
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -346,12 +321,10 @@ function stepColor(stepType: string): string {
 // Sub-components
 // ---------------------------------------------------------------------------
 
-function StepDataView({ data }: { data: TraceStepData }) {
+function StepDataView({ step }: { step: TraceStep }) {
   const [expanded, setExpanded] = useState(false);
 
-  const entries = Object.entries(data).filter(
-    ([, v]) => v !== undefined && v !== null && v !== '',
-  );
+  const entries = stepFields(step);
 
   if (entries.length === 0) {
     return null;
@@ -404,9 +377,9 @@ function TimelineStep({ step }: TimelineStepProps) {
           >
             {step.step_type}
           </span>
-          <span style={styles.stepDuration}>{formatDuration(step.duration_ms)}</span>
+          <span style={styles.stepDuration}>{formatDuration(stepDurationMs(step))}</span>
         </div>
-        {step.data && <StepDataView data={step.data} />}
+        <StepDataView step={step} />
       </div>
     </div>
   );
@@ -476,8 +449,7 @@ export function TraceDebugger({ apiUrl }: { apiUrl: string }) {
   );
 
   // Compute totals for detail header
-  const totalDuration =
-    traceDetail?.steps.reduce((sum, s) => sum + s.duration_ms, 0) ?? 0;
+  const totalDuration = traceDetail ? traceTotalMs(traceDetail) : 0;
 
   // --- Empty state ---
   if (!listLoading && traces.length === 0 && !error) {

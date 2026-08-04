@@ -1,27 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { GitBranch, Clock, ChevronRight, ChevronDown } from 'lucide-react';
 
-interface TraceStepData {
-  model?: string;
-  tokens?: number;
-  tool?: string;
-  input?: string;
-  output?: string;
-  [key: string]: unknown;
-}
-
-interface TraceStep {
-  step_type: string;
-  duration_ms: number;
-  data: TraceStepData;
-}
-
-interface TraceSummary {
-  id: string;
-  query: string;
-  steps: TraceStep[];
-  created_at: string;
-}
+import { stepDurationMs, stepFields, traceTotalMs, type Trace, type TraceStep } from '@/lib/traces';
 
 const STEP_COLORS: Record<string, string> = {
   route: 'var(--color-accent)',
@@ -44,8 +24,9 @@ function StepBadge({ type }: { type: string }) {
   );
 }
 
-function TraceCard({ trace, isActive, onClick }: { trace: TraceSummary; isActive: boolean; onClick: () => void }) {
-  const totalMs = trace.steps.reduce((sum, s) => sum + s.duration_ms, 0);
+function TraceCard({ trace, isActive, onClick }: { trace: Trace; isActive: boolean; onClick: () => void }) {
+  const totalMs = traceTotalMs(trace);
+  const stepCount = trace.steps?.length ?? 0;
 
   return (
     <button
@@ -62,7 +43,7 @@ function TraceCard({ trace, isActive, onClick }: { trace: TraceSummary; isActive
         {trace.query || 'Untitled query'}
       </div>
       <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--color-text-tertiary)' }}>
-        <span>{trace.steps.length} steps</span>
+        <span>{stepCount} {stepCount === 1 ? 'step' : 'steps'}</span>
         <span>&middot;</span>
         <span>{totalMs.toFixed(0)}ms</span>
         <span>&middot;</span>
@@ -74,7 +55,7 @@ function TraceCard({ trace, isActive, onClick }: { trace: TraceSummary; isActive
 
 function StepDetail({ step, index }: { step: TraceStep; index: number }) {
   const [expanded, setExpanded] = useState(false);
-  const dataEntries = Object.entries(step.data).filter(([_, v]) => v != null);
+  const dataEntries = stepFields(step);
 
   return (
     <div
@@ -96,7 +77,7 @@ function StepDetail({ step, index }: { step: TraceStep; index: number }) {
         <span className="flex-1" />
         <span className="text-xs font-mono flex items-center gap-1" style={{ color: 'var(--color-text-tertiary)' }}>
           <Clock size={10} />
-          {step.duration_ms.toFixed(0)}ms
+          {stepDurationMs(step).toFixed(0)}ms
         </span>
       </button>
       {expanded && dataEntries.length > 0 && (
@@ -118,7 +99,7 @@ function StepDetail({ step, index }: { step: TraceStep; index: number }) {
 }
 
 export function TraceDebugger() {
-  const [traces, setTraces] = useState<TraceSummary[]>([]);
+  const [traces, setTraces] = useState<Trace[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -187,7 +168,7 @@ export function TraceDebugger() {
                 <div className="text-sm font-medium mb-2" style={{ color: 'var(--color-text)' }}>
                   {selected.query}
                 </div>
-                {selected.steps.map((step, i) => (
+                {(selected.steps ?? []).map((step, i) => (
                   <StepDetail key={i} step={step} index={i} />
                 ))}
               </div>
