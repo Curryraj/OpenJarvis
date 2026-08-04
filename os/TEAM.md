@@ -3,7 +3,11 @@
 Your agent roster. **Active** = created and runnable now (`~/.openjarvis/agents.db`).
 **Bench** = agent types that ship with OpenJarvis; activate any with `new_agent.py`.
 
-_All run on your local model (qwen2.5:7b). No cloud._
+_Ran on local Ollama (`qwen2.5:7b`) through 2026-08-04. **Since 2026-08-05: inference routes through
+[[freellmapi]] (self-hosted free-tier LLM aggregator, `localhost:3001`), model `gpt-oss-120b`** — see
+`openjarvis.md` memory entry 2026-08-05 for the full switch (config.toml changes, the two bugs found
+fixing it, and why). Ollama is still installed but no longer the default; the qwen2.5:7b-era
+debugging notes below are historical and describe behavior on the old engine, not necessarily current._
 
 ## Active
 
@@ -401,8 +405,9 @@ still not done (would restore the faster native path) — low priority now that 
 
 ```bash
 cd ~/OneDrive/Desktop/OpenJarvis
-# add:
-uv run python scripts/new_agent.py Researcher deep_research qwen2.5:7b "Digs my notes + web, writes a researched summary."
+# add ([model] is positional — omit it entirely (not just the value) to use
+# config.toml's [intelligence] default_model, since 2026-08-05):
+uv run python scripts/new_agent.py Researcher deep_research gpt-oss-120b "Digs my notes + web, writes a researched summary."
 # list:
 uv run jarvis agents list
 # talk to one:
