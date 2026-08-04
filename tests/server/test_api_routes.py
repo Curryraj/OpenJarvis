@@ -141,3 +141,65 @@ class TestTraceRoutes:
         client = TestClient(_make_app())
         resp = client.get("/v1/traces")
         assert resp.status_code == 200
+
+
+class TestTelemetryByAgentRoute:
+    """Integration test for GET /v1/telemetry/by-agent against a seeded db.
+
+    Mirrors /v1/telemetry/stats's own shape: DEFAULT_CONFIG_DIR/telemetry.db
+    existence check, session_start filtering via app.state, try/except that
+    degrades to {"error": ...} rather than a 500.
+    """
+
+    def test_no_db_returns_empty_agents_list(self, tmp_path, monkeypatch):
+        import openjarvis.core.config as config_module
+
+        monkeypatch.setattr(config_module, "DEFAULT_CONFIG_DIR", tmp_path)
+        client = TestClient(_make_app())
+        resp = client.get("/v1/telemetry/by-agent")
+        assert resp.status_code == 200
+        assert resp.json() == {"agents": []}
+
+    def test_returns_seeded_per_agent_rows(self, tmp_path, monkeypatch):
+        import time
+
+        import openjarvis.core.config as config_module
+        from openjarvis.core.types import TelemetryRecord
+        from openjarvis.telemetry.store import TelemetryStore
+
+        monkeypatch.setattr(config_module, "DEFAULT_CONFIG_DIR", tmp_path)
+
+        db_path = tmp_path / "telemetry.db"
+        store = TelemetryStore(db_path)
+        for agent, count in (("CEO", 2), ("Coder", 1)):
+            for _ in range(count):
+                store.record(
+                    TelemetryRecord(
+                        timestamp=time.time(),
+                        model_id="test-model",
+                        agent=agent,
+                        prompt_tokens=10,
+                        completion_tokens=5,
+                        total_tokens=15,
+                    )
+                )
+        # An unattributed row must not appear in the response.
+        store.record(
+            TelemetryRecord(
+                timestamp=time.time(),
+                model_id="test-model",
+                agent="",
+            )
+        )
+        store.close()
+
+        client = TestClient(_make_app())
+        resp = client.get("/v1/telemetry/by-agent")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "agents" in data
+        by_name = {a["agent"]: a for a in data["agents"]}
+        assert set(by_name) == {"CEO", "Coder"}
+        assert by_name["CEO"]["call_count"] == 2
+        assert by_name["CEO"]["total_tokens"] == 30
+        assert by_name["Coder"]["call_count"] == 1

@@ -310,6 +310,22 @@ export async function fetchTelemetry(): Promise<unknown> {
   return res.json();
 }
 
+export interface AgentUsageStat {
+  agent: string;
+  call_count: number;
+  total_tokens: number;
+  total_latency: number;
+  avg_latency: number;
+  total_cost: number;
+  avg_ttft: number;
+}
+
+export async function fetchAgentUsage(): Promise<{ agents: AgentUsageStat[] }> {
+  const res = await apiFetch(`/v1/telemetry/by-agent`);
+  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  return res.json();
+}
+
 export async function fetchTraces(limit: number = 50): Promise<unknown> {
   if (isTauri()) {
     try {

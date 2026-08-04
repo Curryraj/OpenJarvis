@@ -167,6 +167,11 @@ class SystemBuilder:
                 bus,
                 gpu_monitor=gpu_monitor,
                 energy_monitor=energy_monitor,
+                # "chat" (not config.agent.default_agent, which holds the
+                # harness type like "simple"/"react" — not a useful identity
+                # in a per-agent dashboard) identifies default chat traffic
+                # separately from named managed agents (CEO, Coder, ...).
+                agent="chat",
             )
 
         telemetry_store = None

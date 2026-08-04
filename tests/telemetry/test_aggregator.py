@@ -9,6 +9,7 @@ import pytest
 
 from openjarvis.core.types import TelemetryRecord
 from openjarvis.telemetry.aggregator import (
+    AgentStats,
     AggregatedStats,
     EngineStats,
     ModelStats,
@@ -20,6 +21,7 @@ from openjarvis.telemetry.store import TelemetryStore
 def _make_record(
     model_id: str = "test-model",
     engine: str = "ollama",
+    agent: str = "",
     prompt_tokens: int = 10,
     completion_tokens: int = 5,
     latency: float = 1.0,
@@ -30,6 +32,7 @@ def _make_record(
         timestamp=ts or time.time(),
         model_id=model_id,
         engine=engine,
+        agent=agent,
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
         total_tokens=prompt_tokens + completion_tokens,
@@ -116,6 +119,46 @@ class TestTelemetryAggregator:
         assert len(stats) == 2
         assert stats[0].engine == "vllm"
         assert stats[0].call_count == 2
+        agg.close()
+
+    def test_per_agent_stats(self, tmp_path: Path) -> None:
+        agg = _setup(
+            tmp_path,
+            [
+                _make_record(agent="CEO", completion_tokens=5, cost=0.001),
+                _make_record(agent="CEO", completion_tokens=5, cost=0.001),
+                _make_record(agent="Coder", completion_tokens=5, cost=0.001),
+                _make_record(agent=""),  # unattributed — must be excluded
+            ],
+        )
+        stats = agg.per_agent_stats()
+        assert [s.agent for s in stats] == ["CEO", "Coder"]  # ORDER BY call_count DESC
+        ceo = stats[0]
+        assert ceo.call_count == 2
+        assert ceo.total_tokens == 30  # 2 * (10 prompt + 5 completion)
+        assert ceo.total_cost == pytest.approx(0.002)
+        coder = stats[1]
+        assert coder.call_count == 1
+        agg.close()
+
+    def test_per_agent_stats_excludes_empty_agent_only(self, tmp_path: Path) -> None:
+        agg = _setup(tmp_path, [_make_record(agent=""), _make_record(agent="")])
+        stats = agg.per_agent_stats()
+        assert stats == []
+        agg.close()
+
+    def test_per_agent_stats_respects_since_filter(self, tmp_path: Path) -> None:
+        now = time.time()
+        agg = _setup(
+            tmp_path,
+            [
+                _make_record(agent="CEO", ts=now - 1000),
+                _make_record(agent="CEO", ts=now),
+            ],
+        )
+        stats = agg.per_agent_stats(since=now - 10)
+        assert len(stats) == 1
+        assert stats[0].call_count == 1
         agg.close()
 
     def test_top_models_limit(self, tmp_path: Path) -> None:
@@ -257,6 +300,12 @@ class TestDataclassDefaults:
         es = EngineStats()
         assert es.engine == ""
         assert es.call_count == 0
+
+    def test_agent_stats_defaults(self) -> None:
+        ags = AgentStats()
+        assert ags.agent == ""
+        assert ags.call_count == 0
+        assert ags.total_cost == 0.0
 
     def test_aggregated_stats_defaults(self) -> None:
         a = AggregatedStats()

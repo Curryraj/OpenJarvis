@@ -1,3 +1,4 @@
+import { AgentUsagePanel } from '../components/Dashboard/AgentUsagePanel';
 import { CostComparison } from '../components/Dashboard/CostComparison';
 import { EnergyDashboard } from '../components/Dashboard/EnergyDashboard';
 import { TraceDebugger } from '../components/Dashboard/TraceDebugger';
@@ -86,6 +87,15 @@ export function registerCorePanels(): void {
     span: 1,
     order: 20,
     Component: CostComparison,
+  });
+
+  registerPanel({
+    id: 'agent-usage',
+    title: 'Agent usage',
+    source: CORE_SOURCE,
+    span: 1,
+    order: 25,
+    Component: AgentUsagePanel,
   });
 
   registerPanel({

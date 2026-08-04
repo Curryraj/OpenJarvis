@@ -238,6 +238,7 @@ class Jarvis:
             engine,
             self._bus,
             energy_monitor=energy_monitor,
+            agent="sdk",
         )
 
     def ask(

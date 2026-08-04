@@ -437,6 +437,29 @@ async def telemetry_stats(request: Request):
         return {"error": str(exc)}
 
 
+@telemetry_router.get("/by-agent")
+async def telemetry_by_agent(request: Request):
+    """Get per-agent usage statistics (request count, tokens, cost)."""
+    try:
+        from dataclasses import asdict
+
+        from openjarvis.core.config import DEFAULT_CONFIG_DIR
+        from openjarvis.telemetry.aggregator import TelemetryAggregator
+
+        db_path = DEFAULT_CONFIG_DIR / "telemetry.db"
+        if not db_path.exists():
+            return {"agents": []}
+
+        session_start = getattr(request.app.state, "session_start", None)
+        agg = TelemetryAggregator(db_path)
+        try:
+            return {"agents": [asdict(a) for a in agg.per_agent_stats(since=session_start)]}
+        finally:
+            agg.close()
+    except Exception as exc:
+        return {"error": str(exc)}
+
+
 @telemetry_router.get("/energy")
 async def telemetry_energy(request: Request):
     """Get energy monitoring data."""

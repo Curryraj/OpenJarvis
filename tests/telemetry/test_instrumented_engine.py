@@ -119,6 +119,56 @@ class TestInstrumentedEngine:
         ie = InstrumentedEngine(mock_engine, bus)
         assert ie.engine_id == "instrumented"
 
+    def test_agent_defaults_to_empty_string(self, mock_engine, bus):
+        """No agent passed at construction -> record.agent stays ''."""
+        ie = InstrumentedEngine(mock_engine, bus)
+        tel_events_data = []
+        bus.subscribe(
+            EventType.TELEMETRY_RECORD,
+            lambda e: tel_events_data.append(e.data),
+        )
+        messages = [Message(role=Role.USER, content="Hi")]
+        ie.generate(messages, model="test")
+        assert tel_events_data[0]["record"].agent == ""
+
+    def test_agent_passed_at_construction_lands_on_record(self, mock_engine, bus):
+        """agent= at construction ends up on the resulting TelemetryRecord."""
+        ie = InstrumentedEngine(mock_engine, bus, agent="CEO")
+        tel_events_data = []
+        bus.subscribe(
+            EventType.TELEMETRY_RECORD,
+            lambda e: tel_events_data.append(e.data),
+        )
+        messages = [Message(role=Role.USER, content="Hi")]
+        ie.generate(messages, model="test")
+        assert tel_events_data[0]["record"].agent == "CEO"
+
+    def test_agent_passed_at_construction_lands_on_streamed_record(
+        self, mock_engine, bus
+    ):
+        """The streaming path stamps `agent` too, not just generate()."""
+        import asyncio
+
+        async def _tokens():
+            for tok in ("Hello", " world"):
+                yield tok
+
+        mock_engine.stream.return_value = _tokens()
+        ie = InstrumentedEngine(mock_engine, bus, agent="Coder")
+        tel_events_data = []
+        bus.subscribe(
+            EventType.TELEMETRY_RECORD,
+            lambda e: tel_events_data.append(e.data),
+        )
+
+        async def run():
+            messages = [Message(role=Role.USER, content="Hi")]
+            async for _ in ie.stream(messages, model="test"):
+                pass
+
+        asyncio.run(run())
+        assert tel_events_data[0]["record"].agent == "Coder"
+
 
 class TestTokensPerJoule:
     def test_tokens_per_joule_zero_without_energy(self, mock_engine, bus):

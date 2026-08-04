@@ -824,7 +824,9 @@ def ask(
             )
         except Exception as exc:
             logger.debug("Failed to create energy monitor: %s", exc)
-    engine = InstrumentedEngine(engine, bus, energy_monitor=energy_monitor)
+    # "chat" tags jarvis-ask traffic in per-agent telemetry, matching
+    # system/builder.py's default-chat identity (see comment there).
+    engine = InstrumentedEngine(engine, bus, energy_monitor=energy_monitor, agent="chat")
 
     # Discover models and merge into registry
     all_engines = discover_engines(config)

@@ -268,7 +268,9 @@ def serve(
         except Exception as exc:
             logger.debug("Energy monitor creation failed: %s", exc)
 
-        engine = InstrumentedEngine(engine, bus, energy_monitor=energy_mon)
+        # "chat" tags jarvis-serve's default chat traffic in per-agent
+        # telemetry, matching system/builder.py's identity (see comment there).
+        engine = InstrumentedEngine(engine, bus, energy_monitor=energy_mon, agent="chat")
     except Exception as exc:
         logger.debug("Engine instrumentation failed: %s", exc)
 

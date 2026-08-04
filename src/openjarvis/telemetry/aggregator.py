@@ -63,6 +63,25 @@ class EngineStats:
 
 
 @dataclass(slots=True)
+class AgentStats:
+    """Aggregated statistics for a single agent identity.
+
+    Mirrors :class:`EngineStats` field-for-field — same shape, grouped by
+    ``agent`` instead of ``engine``. ``total_cost`` stays in the schema for
+    users on paid engines even though it is 0.0 for the common local/free-tier
+    case (see ``per_agent_stats`` docstring).
+    """
+
+    agent: str = ""
+    call_count: int = 0
+    total_tokens: int = 0
+    total_latency: float = 0.0
+    avg_latency: float = 0.0
+    total_cost: float = 0.0
+    avg_ttft: float = 0.0
+
+
+@dataclass(slots=True)
 class AggregatedStats:
     """Top-level summary combining per-model and per-engine stats."""
 
@@ -315,6 +334,55 @@ class TelemetryAggregator:
             result.append(es)
         return result
 
+    def per_agent_stats(
+        self,
+        *,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+        current_methodology_only: bool = False,
+    ) -> List[AgentStats]:
+        """Aggregate telemetry by ``agent``.
+
+        Rows with ``agent = ''`` (unattributed calls — paths that don't yet
+        pass an agent identity into ``InstrumentedEngine``) are excluded
+        rather than surfaced as an "(unknown)" row, since displaying that
+        row would look like a tracking bug rather than an honest gap.
+        """
+        where, params = self._time_filter(
+            since, until, current_methodology_only=current_methodology_only
+        )
+        clauses = ["agent != ''"]
+        if where:
+            clauses.append(where[len(" WHERE ") :])
+        where_sql = " WHERE " + " AND ".join(clauses)
+
+        sql = (
+            "SELECT agent,"
+            " COUNT(*) AS call_count,"
+            " SUM(total_tokens) AS total_tokens,"
+            " SUM(latency_seconds) AS total_latency,"
+            " AVG(latency_seconds) AS avg_latency,"
+            " SUM(cost_usd) AS total_cost,"
+            " AVG(ttft) AS avg_ttft"
+            f" FROM telemetry{where_sql}"
+            " GROUP BY agent ORDER BY call_count DESC"
+        )
+        rows = self._conn.execute(sql, params).fetchall()
+        result = []
+        for r in rows:
+            result.append(
+                AgentStats(
+                    agent=r["agent"],
+                    call_count=r["call_count"],
+                    total_tokens=r["total_tokens"] or 0,
+                    total_latency=r["total_latency"] or 0.0,
+                    avg_latency=r["avg_latency"] or 0.0,
+                    total_cost=r["total_cost"] or 0.0,
+                    avg_ttft=r["avg_ttft"] or 0.0,
+                )
+            )
+        return result
+
     def top_models(
         self,
         n: int = 5,
@@ -447,6 +515,7 @@ class TelemetryAggregator:
 
 
 __all__ = [
+    "AgentStats",
     "AggregatedStats",
     "EngineStats",
     "ModelStats",

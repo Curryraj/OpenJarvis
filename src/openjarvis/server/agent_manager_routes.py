@@ -123,6 +123,7 @@ def _make_lightweight_system(
     engine: Any,
     model: str,
     config: Any = None,
+    agent_name: str = "",
 ) -> _LightweightSystem:
     """Build a minimal system with a fresh inference engine.
 
@@ -131,6 +132,10 @@ def _make_lightweight_system(
     return empty content from background threads. Create a fresh
     engine directly (no health checks or model discovery that
     could interfere with in-flight requests).
+
+    ``agent_name`` tags the resulting telemetry rows so per-agent usage
+    (Hub's "by-agent" panel) can attribute this tick to the managed agent
+    that ran it, rather than leaving every row unattributed.
     """
     try:
         from openjarvis.engine._discovery import get_engine
@@ -164,6 +169,7 @@ def _make_lightweight_system(
             plain_engine = InstrumentedEngine(
                 plain_engine,
                 get_event_bus(),
+                agent=agent_name,
             )
         except Exception:
             pass  # telemetry is optional
@@ -641,7 +647,12 @@ def start_immediate_tick(manager: Any, agent_id: str, app_state: Any) -> None:
                 event_bus=get_event_bus(),
                 trace_store=trace_store,
             )
-            executor.set_system(_make_lightweight_system(engine, model, config))
+            # No manager.get_agent() lookup already happens in this closure,
+            # so fall back to the raw id rather than adding a new DB call
+            # just to resolve a display name for telemetry tagging.
+            executor.set_system(
+                _make_lightweight_system(engine, model, config, agent_name=agent_id)
+            )
             executor.execute_tick(agent_id)
             logger.info(
                 "Immediate tick completed for agent %s in %.1fs",
@@ -1945,6 +1956,10 @@ def create_agent_manager_router(
                     server_engine,
                     server_model,
                     server_config,
+                    # `agent` was already looked up above (route handler
+                    # 404s if missing) — reuse its display name for
+                    # telemetry rather than firing a second DB lookup.
+                    agent_name=(agent or {}).get("name") or agent_id,
                 )
                 executor.set_system(system)
                 # The route handler above already called start_tick() to

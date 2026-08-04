@@ -69,11 +69,13 @@ class InstrumentedEngine(InferenceEngine):
         bus: EventBus,
         gpu_monitor: Optional[Any] = None,
         energy_monitor: Optional[Any] = None,
+        agent: str = "",
     ) -> None:
         self._inner = engine
         self._bus = bus
         self._gpu_monitor = gpu_monitor
         self._energy_monitor = energy_monitor
+        self._agent = agent
         self._publishes_events = True
 
     def generate(
@@ -227,6 +229,7 @@ class InstrumentedEngine(InferenceEngine):
             decode_energy_joules=decode_energy,
             mean_itl_ms=mean_itl_ms,
             engine=engine_id,
+            agent=self._agent,
             energy_method=energy_method,
             energy_vendor=energy_vendor,
             cpu_energy_joules=cpu_energy_joules,
@@ -453,6 +456,7 @@ class InstrumentedEngine(InferenceEngine):
             std_itl_ms=itl_stats["std"],
             is_streaming=True,
             engine=engine_id,
+            agent=self._agent,
             energy_method=energy_method,
             energy_vendor=energy_vendor,
             cpu_energy_joules=cpu_energy_joules,
