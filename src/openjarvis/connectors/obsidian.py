@@ -126,8 +126,18 @@ class ObsidianConnector(BaseConnector):
     Parameters
     ----------
     vault_path:
-        Absolute path to the vault root directory.  An empty string means
-        "not yet configured" — :meth:`is_connected` will return ``False``.
+        Absolute path to the vault root directory.  An empty string falls back
+        to the ``OBSIDIAN_VAULT_PATH`` environment variable, and only if that is
+        unset too does it mean "not yet configured" — :meth:`is_connected` will
+        then return ``False``.
+
+        The fallback exists because nothing persists a filesystem connector's
+        path: the server sets ``_vault_path`` on a process-lifetime instance
+        (``connectors_router._instances``), and OAuth connectors are the only
+        ones with a credential store to write to.  Without it the vault
+        disconnects on every daemon restart even though its synced chunks are
+        still sitting in ``knowledge.db``.  Reading a path from the environment
+        matches how engines pick up ``{ENGINE_ID}_API_KEY``.
     """
 
     connector_id = "obsidian"
@@ -135,8 +145,10 @@ class ObsidianConnector(BaseConnector):
     auth_type = "filesystem"
 
     def __init__(self, vault_path: str = "") -> None:
-        self._vault_path = vault_path
-        self._connected: bool = bool(vault_path) and Path(vault_path).is_dir()
+        self._vault_path = vault_path or os.environ.get("OBSIDIAN_VAULT_PATH", "")
+        self._connected: bool = bool(self._vault_path) and Path(
+            self._vault_path
+        ).is_dir()
         self._items_synced: int = 0
         self._items_total: int = 0
 
