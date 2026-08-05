@@ -4,9 +4,12 @@ Your agent roster. **Active** = created and runnable now (`~/.openjarvis/agents.
 **Bench** = agent types that ship with OpenJarvis; activate any with `new_agent.py`.
 
 _Ran on local Ollama (`qwen2.5:7b`) through 2026-08-04. **Since 2026-08-05: inference routes through
-[[freellmapi]] (self-hosted free-tier LLM aggregator, `localhost:3001`), model `gpt-oss-120b`** — see
-`openjarvis.md` memory entry 2026-08-05 for the full switch (config.toml changes, the two bugs found
-fixing it, and why). Ollama is still installed but no longer the default; the qwen2.5:7b-era
+[[freellmapi]]** (self-hosted free-tier LLM aggregator, `localhost:3001`) — briefly pinned to a fixed
+`gpt-oss-120b` while only one provider key existed, then switched to `"auto"` (FreeLLMAPI's own
+router, picks the best available model per request) once 5 provider keys (Google/Cerebras/Groq/
+GitHub/SambaNova) were confirmed configured — see `openjarvis.md` memory entries 2026-08-05 for the
+full history (config.toml changes, the bugs found fixing it, and why). Ollama is still installed
+but no longer the default; the qwen2.5:7b-era
 debugging notes below are historical and describe behavior on the old engine, not necessarily current._
 
 ## Active
@@ -15,7 +18,7 @@ debugging notes below are historical and describe behavior on the old engine, no
 |---|---|---|---|---|
 | **CEO** | `orchestrator` | Delegates & assigns — reads a request, picks the right agent, hands off, combines results. **Real delegation**, wired 2026-07-13 via `delegate_to_agent` (see below). **Fixed 2026-07-13:** root cause of unreliable/empty responses was `instruction` being embedded as text in the USER turn instead of the SYSTEM message — with tools attached, qwen2.5:7b/Ollama returned genuinely empty messages (no content, no tool_calls) 100% of the time with that layout, 0% with the identical text as a proper system message. Fixed in `executor.py` — see "Instruction routing fix" below. Verified 3/3 on previously-100%-failing prompts, including real Coder delegation with actual code execution. | `delegate_to_agent`, `memory_search` | idle |
 | **second-brain** | `monitor_operative` | Owns the daily knowledge digest; retrieves from your notes + captured facts. **Changed 2026-07-13:** no longer relies on blind auto-injected memory context (see "Memory: on-demand, not auto-injected" below) — now calls `memory_search` itself. | `memory_search` | idle |
-| **Researcher** | `deep_research` | Digs your notes + the live web, writes a researched summary. **Changed 2026-07-20:** system-prompt override added — see "Researcher system-prompt override" below. **Fixed 2026-08-05:** two compounding bugs (not deep_research-specific — affects every agent type, just surfaced here first) caused `jarvis agents ask` to silently show a stale unrelated answer on a retry instead of the real one or a failure. See "Retry-loses-message + stale-answer-display fix" below. | `web_search` (primary) + **Playwright browser** (navigate, snapshot, click, find, screenshot) + `memory_search`, `think` | idle — fix verified live (real `web_search` calls now fire; failures show a real error instead of stale content). Note: FreeLLMAPI's only configured provider (Groq, `gpt-oss-120b`) hits real rate limits under retries — add more provider keys for actual resilience. |
+| **Researcher** | `deep_research` | Digs your notes + the live web, writes a researched summary. **Changed 2026-07-20:** system-prompt override added — see "Researcher system-prompt override" below. **Fixed 2026-08-05:** two compounding bugs (not deep_research-specific — affects every agent type, just surfaced here first) caused `jarvis agents ask` to silently show a stale unrelated answer on a retry instead of the real one or a failure. See "Retry-loses-message + stale-answer-display fix" below. | `web_search` (primary) + **Playwright browser** (navigate, snapshot, click, find, screenshot) + `memory_search`, `think` | idle — fix verified live (real `web_search` calls now fire; failures show a real error instead of stale content). Note: hit this bug when FreeLLMAPI had only one configured provider (Groq); 5 keys now exist (Google/Cerebras/Groq/GitHub/SambaNova) and `default_model` is `"auto"`, giving real fallover across them. |
 | **Coder** | `orchestrator` | Writes, edits, and runs code. Sandboxed to the project dir + `~/.openjarvis/workspace/`. Note: **not** `native_react` — that type's regex-based Thought/Action parsing was unreliable with qwen2.5:7b in testing (silent hallucinated "success" with no tool call on ~1/4 runs); `orchestrator`'s native function-calling mode (same mechanism Researcher uses) was reliable across 3/3 verified runs. | `file_read`, `file_write`, `apply_patch`, `shell_exec`, `code_interpreter`, `repl`, `think`, `memory_search` | idle — verified: write, run, read-modify-write, `git status` via shell_exec, all correct |
 | **Assistant** | `simple` | Fast one-shot Q&A, no tools. | — | idle — verified |
 | **Monitor** | `monitor_operative` | Watches OpenJarvis's own git log for new commits since its last check. **Dedup fixed 2026-07-13** — see "Monitor dedup fix" below. Checkpoint is now a plain file (`~/.openjarvis/monitor_last_commit.txt`) + a real `git log <hash>..HEAD` range diff, not the shared FAISS store. | `shell_exec`, `think` | idle — dedup mechanism verified correct across 6 trials |
@@ -446,7 +449,7 @@ still not done (would restore the faster native path) — low priority now that 
 cd ~/OneDrive/Desktop/OpenJarvis
 # add ([model] is positional — omit it entirely (not just the value) to use
 # config.toml's [intelligence] default_model, since 2026-08-05):
-uv run python scripts/new_agent.py Researcher deep_research gpt-oss-120b "Digs my notes + web, writes a researched summary."
+uv run python scripts/new_agent.py Researcher deep_research auto "Digs my notes + web, writes a researched summary."
 # list:
 uv run jarvis agents list
 # talk to one:
