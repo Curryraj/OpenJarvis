@@ -11,6 +11,7 @@ import {
 } from '../../lib/api';
 import { ALL_AGENTS, useAgentEvents, type AgentEvent } from '../../lib/useAgentEvents';
 import { SphereCanvas } from './SphereCanvas';
+import { HudPanel, HudPanelHeader } from '@/components/ui/hud-panel';
 
 /**
  * The mission, its agents, and what is flowing between them.
@@ -25,7 +26,9 @@ import { SphereCanvas } from './SphereCanvas';
  * unconnected, and that absence is the honest signal.
  */
 
-const SIZE = 380;
+// Bumped 380 -> 420 now that MissionRing carries its own bracketed panel
+// chrome instead of matching its neighbours' weight — it's the hero.
+const SIZE = 420;
 const SPHERE = 190;
 const NODE_W = 132;
 const NODE_H = 54;
@@ -146,29 +149,29 @@ export function MissionRing() {
   }, [delegations, missionAgents]);
 
   return (
-    <div
-      className="p-4 rounded-lg"
-      style={{
-        background: 'var(--color-bg-secondary)',
-        border: '1px solid var(--color-border)',
-      }}
-    >
-      {mission ? (
-        <div
-          className="text-xs mb-2 flex items-center gap-2"
-          style={{
-            color: 'var(--color-text-tertiary)',
-            fontFamily: 'var(--font-hud)',
-            fontVariantNumeric: 'tabular-nums',
-          }}
-        >
-          <span>MSN-{mission.id.slice(0, 6).toUpperCase()}</span>
-          <span aria-hidden="true">·</span>
-          <span>{missionAgents.length} agents</span>
-          <span aria-hidden="true">·</span>
-          <span>{Math.round((mission.progress ?? 0) * 100)}% complete</span>
-        </div>
-      ) : null}
+    <HudPanel padding="sm" bracketed>
+      <HudPanelHeader
+        icon={<span className="hud-reticle" aria-hidden="true" />}
+        title="Mission"
+        right={
+          mission ? (
+            <div
+              className="text-xs flex items-center gap-2"
+              style={{
+                color: 'var(--color-text-tertiary)',
+                fontFamily: 'var(--font-hud)',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              <span>MSN-{mission.id.slice(0, 6).toUpperCase()}</span>
+              <span aria-hidden="true">·</span>
+              <span>{missionAgents.length} agents</span>
+              <span aria-hidden="true">·</span>
+              <span>{Math.round((mission.progress ?? 0) * 100)}% complete</span>
+            </div>
+          ) : null
+        }
+      />
 
       <div
         className="relative mx-auto"
@@ -296,6 +299,6 @@ export function MissionRing() {
           Give Jarvis an objective and it will assign the agents.
         </p>
       ) : null}
-    </div>
+    </HudPanel>
   );
 }

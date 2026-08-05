@@ -1,6 +1,7 @@
 import { useRef, useEffect } from 'react';
 import { Copy, Trash2 } from 'lucide-react';
 import { useAppStore } from '../lib/store';
+import { PageHeader } from '@/components/ui/page-header';
 
 const LEVEL_COLORS: Record<string, string> = {
   info: 'var(--color-text)',
@@ -32,11 +33,11 @@ export function LogsPage() {
   return (
     <div className="flex-1 flex flex-col overflow-hidden px-6 py-10">
       <div className="max-w-4xl mx-auto w-full flex flex-col flex-1 overflow-hidden">
-        <header className="mb-6 shrink-0">
-          <div className="flex items-center justify-between gap-3">
-            <h1 className="text-lg font-semibold" style={{ color: 'var(--color-text)' }}>
-              Logs
-            </h1>
+        <PageHeader
+          className="shrink-0"
+          title="Logs"
+          description="Recent activity — chat events, model switches, tool calls, and system messages from this session."
+          right={
             <div className="flex items-center gap-2">
               <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
                 {logEntries.length} entries
@@ -56,11 +57,8 @@ export function LogsPage() {
                 <Trash2 size={12} /> Clear
               </button>
             </div>
-          </div>
-          <p className="text-sm mt-2 max-w-2xl" style={{ color: 'var(--color-text-secondary)' }}>
-            Recent activity — chat events, model switches, tool calls, and system messages from this session.
-          </p>
-        </header>
+          }
+        />
 
         {/* Log entries */}
         <div

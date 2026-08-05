@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { fetchMission, fetchMissions, type Mission } from '../../lib/api';
 import { TaskTable } from './TaskTable';
+import { HudPanel } from '@/components/ui/hud-panel';
 
 /**
  * The current mission's tasks.
@@ -40,13 +41,7 @@ export function MissionTasks() {
 
   if (!lead) {
     return (
-      <div
-        className="p-3 rounded-lg"
-        style={{
-          background: 'var(--color-bg-secondary)',
-          border: '1px solid var(--color-border)',
-        }}
-      >
+      <HudPanel padding="sm" tone="default">
         <h3
           className="text-sm font-semibold mb-1"
           style={{ color: 'var(--color-text)', fontFamily: 'var(--font-display)' }}
@@ -56,7 +51,7 @@ export function MissionTasks() {
         <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
           Tasks appear here once a mission is running.
         </p>
-      </div>
+      </HudPanel>
     );
   }
 

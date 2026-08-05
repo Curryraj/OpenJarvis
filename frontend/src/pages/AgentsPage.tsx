@@ -74,6 +74,7 @@ import { listConnectors, connectSource } from '../lib/connectors-api';
 import type { ToolCallInfo } from '../types';
 import { ToolCallCard } from '../components/Chat/ToolCallCard';
 import { AgentToolsPanel } from '../components/AgentToolsPanel';
+import { PageHeader } from '@/components/ui/page-header';
 
 // ---------------------------------------------------------------------------
 // Status helpers
@@ -3959,11 +3960,10 @@ export function AgentsPage() {
         />
       )}
 
-      <header className="mb-6">
-        <div className="flex justify-between items-center">
-          <h1 className="text-lg font-semibold" style={{ color: 'var(--color-text)' }}>
-            Agents
-          </h1>
+      <PageHeader
+        title="Agents"
+        description="Long-running autonomous agents that can monitor sources, run tasks on a schedule, and message you through connected channels."
+        right={
           <button
             onClick={() => agentManagerAvailable && setShowWizard(true)}
             disabled={agentManagerAvailable === false}
@@ -3975,11 +3975,8 @@ export function AgentsPage() {
           >
             <Plus size={15} /> New Agent
           </button>
-        </div>
-        <p className="text-sm mt-2 max-w-2xl" style={{ color: 'var(--color-text-secondary)' }}>
-          Long-running autonomous agents that can monitor sources, run tasks on a schedule, and message you through connected channels.
-        </p>
-      </header>
+        }
+      />
 
       {agentManagerAvailable === false && (
         <div

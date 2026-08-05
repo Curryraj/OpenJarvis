@@ -10,6 +10,7 @@ import {
   type Mission,
 } from '../../lib/api';
 import { ALL_AGENTS, useAgentEvents } from '../../lib/useAgentEvents';
+import { HudPanel } from '@/components/ui/hud-panel';
 
 /**
  * Give Jarvis an objective, then watch what comes back.
@@ -81,13 +82,7 @@ export function MissionConsole() {
   const findings = mission?.findings ?? [];
 
   return (
-    <div
-      className="p-3 rounded-lg flex flex-col gap-3 h-full"
-      style={{
-        background: 'var(--color-bg-secondary)',
-        border: '1px solid var(--color-border)',
-      }}
-    >
+    <HudPanel padding="sm" tone="default" className="flex flex-col gap-3 h-full">
       <h3
         className="text-sm font-semibold"
         style={{ color: 'var(--color-text)', fontFamily: 'var(--font-display)' }}
@@ -194,6 +189,6 @@ export function MissionConsole() {
           </ul>
         )}
       </div>
-    </div>
+    </HudPanel>
   );
 }

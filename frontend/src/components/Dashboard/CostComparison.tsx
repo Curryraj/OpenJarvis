@@ -1,29 +1,28 @@
 import { HardDrive } from 'lucide-react';
 import { useAppStore } from '../../lib/store';
+import { HudPanel, HudPanelHeader } from '@/components/ui/hud-panel';
 
 export function CostComparison() {
   const savings = useAppStore((s) => s.savings);
 
+  const header = (
+    <HudPanelHeader icon={<HardDrive size={12} style={{ color: 'var(--color-success)' }} />} title="Local Inference" />
+  );
+
   if (!savings || savings.total_tokens === 0) {
     return (
-      <div className="hud-panel p-6">
-        <h3 className="hud-label flex items-center gap-2 mb-4">
-          <HardDrive size={12} style={{ color: 'var(--color-success)' }} />
-          Local Inference
-        </h3>
+      <HudPanel tone="quiet">
+        {header}
         <div className="h-48 flex items-center justify-center text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
           <span className="hud-mono">awaiting first inference…</span>
         </div>
-      </div>
+      </HudPanel>
     );
   }
 
   return (
-    <div className="hud-panel p-6">
-      <h3 className="hud-label flex items-center gap-2 mb-4">
-        <HardDrive size={12} style={{ color: 'var(--color-success)' }} />
-        Local Inference
-      </h3>
+    <HudPanel tone="quiet">
+      {header}
 
       <div
         className="flex items-center gap-3 p-3 rounded-lg"
@@ -53,6 +52,6 @@ export function CostComparison() {
           Prompt tokens: {savings.total_prompt_tokens.toLocaleString()} &middot; Completion tokens: {savings.total_completion_tokens.toLocaleString()}
         </p>
       </div>
-    </div>
+    </HudPanel>
   );
 }

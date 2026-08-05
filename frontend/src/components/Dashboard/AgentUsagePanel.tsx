@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Users } from 'lucide-react';
 import { fetchAgentUsage, type AgentUsageStat } from '../../lib/api';
+import { HudPanel, HudPanelHeader } from '@/components/ui/hud-panel';
 
 /** "$0.00" reads like a tracking failure, not an honest free-tier result —
  *  render a plain label instead whenever there is no real cost to show. */
@@ -34,40 +35,35 @@ export function AgentUsagePanel() {
     return () => clearInterval(interval);
   }, [fetchData]);
 
+  const header = (
+    <HudPanelHeader icon={<Users size={12} style={{ color: 'var(--color-accent)' }} />} title="Agent Usage" />
+  );
+
   if (error || !agents) {
     return (
-      <div className="hud-panel p-6">
-        <h3 className="hud-label flex items-center gap-2 mb-4">
-          <Users size={12} style={{ color: 'var(--color-accent)' }} />
-          Agent Usage
-        </h3>
+      <HudPanel tone="quiet">
+        {header}
         <div className="h-48 flex items-center justify-center text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
           <span className="hud-mono">{error || 'awaiting telemetry stream…'}</span>
         </div>
-      </div>
+      </HudPanel>
     );
   }
 
   if (agents.length === 0) {
     return (
-      <div className="hud-panel p-6">
-        <h3 className="hud-label flex items-center gap-2 mb-4">
-          <Users size={12} style={{ color: 'var(--color-accent)' }} />
-          Agent Usage
-        </h3>
+      <HudPanel tone="quiet">
+        {header}
         <div className="h-48 flex items-center justify-center text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
           <span className="hud-mono">no attributed calls yet…</span>
         </div>
-      </div>
+      </HudPanel>
     );
   }
 
   return (
-    <div className="hud-panel p-6">
-      <h3 className="hud-label flex items-center gap-2 mb-4">
-        <Users size={12} style={{ color: 'var(--color-accent)' }} />
-        Agent Usage
-      </h3>
+    <HudPanel tone="quiet">
+      {header}
 
       <div className="overflow-x-auto">
         <table className="w-full text-sm" style={{ borderCollapse: 'collapse' }}>
@@ -100,6 +96,6 @@ export function AgentUsagePanel() {
           </tbody>
         </table>
       </div>
-    </div>
+    </HudPanel>
   );
 }

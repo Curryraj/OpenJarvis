@@ -19,6 +19,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useAppStore, type ThemeMode } from '../lib/store';
+import { PageHeader } from '@/components/ui/page-header';
 import {
   checkHealth,
   fetchSpeechHealth,
@@ -347,24 +348,20 @@ export function SettingsPage() {
   return (
     <div className="flex-1 overflow-y-auto px-6 py-10">
       <div className="max-w-2xl mx-auto">
-        <header className="mb-6">
-          <div className="flex items-center justify-between gap-3">
-            <h1 className="text-lg font-semibold" style={{ color: 'var(--color-text)' }}>
-              Settings
-            </h1>
-            {saved && (
+        <PageHeader
+          title="Settings"
+          description="App preferences — appearance, model defaults, keyboard shortcuts, and data management."
+          right={
+            saved && (
               <span className="flex items-center gap-1 text-xs px-2 py-1 rounded-full" style={{
                 background: 'var(--color-accent-subtle)',
                 color: 'var(--color-success)',
               }}>
                 <Check size={12} /> Saved
               </span>
-            )}
-          </div>
-          <p className="text-sm mt-2 max-w-2xl" style={{ color: 'var(--color-text-secondary)' }}>
-            App preferences — appearance, model defaults, keyboard shortcuts, and data management.
-          </p>
-        </header>
+            )
+          }
+        />
 
         <div className="flex flex-col gap-4">
           {/* Appearance */}

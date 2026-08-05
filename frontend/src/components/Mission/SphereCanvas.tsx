@@ -145,7 +145,9 @@ export function SphereCanvas({
       ref={canvasRef}
       className={className}
       aria-hidden="true"
-      style={{ filter: 'drop-shadow(0 0 24px var(--color-accent-glow))' }}
+      // Own token, not --color-accent-glow (orange) — the particles are
+      // blue→magenta→cyan, so the glow around them should be too.
+      style={{ filter: 'drop-shadow(0 0 24px var(--color-sphere-glow))' }}
     />
   );
 }

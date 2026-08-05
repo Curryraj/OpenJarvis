@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { GitBranch, Clock, ChevronRight, ChevronDown } from 'lucide-react';
 
 import { stepDurationMs, stepFields, traceTotalMs, type Trace, type TraceStep } from '@/lib/traces';
+import { HudPanel, HudPanelHeader } from '@/components/ui/hud-panel';
 
 const STEP_COLORS: Record<string, string> = {
   route: 'var(--color-accent)',
@@ -122,26 +123,24 @@ export function TraceDebugger() {
 
   const selected = traces.find((t) => t.id === selectedId);
 
+  const header = (
+    <HudPanelHeader icon={<GitBranch size={12} style={{ color: 'var(--color-accent)' }} />} title="Trace Debugger" />
+  );
+
   if (error) {
     return (
-      <div className="hud-panel p-6">
-        <h3 className="hud-label flex items-center gap-2 mb-4">
-          <GitBranch size={12} style={{ color: 'var(--color-accent)' }} />
-          Trace Debugger
-        </h3>
+      <HudPanel tone="quiet">
+        {header}
         <div className="h-48 flex items-center justify-center text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
           <span className="hud-mono">{error}</span>
         </div>
-      </div>
+      </HudPanel>
     );
   }
 
   return (
-    <div className="hud-panel p-6">
-      <h3 className="hud-label flex items-center gap-2 mb-4">
-        <GitBranch size={12} style={{ color: 'var(--color-accent)' }} />
-        Trace Debugger
-      </h3>
+    <HudPanel tone="quiet">
+      {header}
 
       {traces.length === 0 ? (
         <div className="h-48 flex items-center justify-center text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
@@ -180,6 +179,6 @@ export function TraceDebugger() {
           </div>
         </div>
       )}
-    </div>
+    </HudPanel>
   );
 }

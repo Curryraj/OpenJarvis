@@ -7,6 +7,7 @@ import {
   type PendingApproval,
 } from '../../lib/api';
 import { ALL_AGENTS, useAgentEvents } from '../../lib/useAgentEvents';
+import { HudPanel } from '@/components/ui/hud-panel';
 
 /**
  * What needs you, before anything else.
@@ -71,13 +72,7 @@ export function NeedsYou() {
   const count = blocked.length + approvals.length;
 
   return (
-    <div
-      className="p-3 rounded-lg"
-      style={{
-        background: count > 0 ? 'var(--color-accent-amber-subtle)' : 'var(--color-bg-secondary)',
-        border: `1px solid ${count > 0 ? 'var(--color-accent-amber)' : 'var(--color-border)'}`,
-      }}
-    >
+    <HudPanel padding="sm" tone={count > 0 ? 'attention' : 'default'}>
       {!loaded ? (
         <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
           Checking…
@@ -152,6 +147,6 @@ export function NeedsYou() {
           </ul>
         </div>
       )}
-    </div>
+    </HudPanel>
   );
 }

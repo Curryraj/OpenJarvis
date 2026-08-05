@@ -11,6 +11,7 @@ import {
 import { Zap, Activity, Thermometer, Hash, Gauge } from 'lucide-react';
 import { fetchEnergy, fetchTelemetry } from '../../lib/api';
 import { useAppStore } from '../../lib/store';
+import { HudPanel, HudPanelHeader } from '@/components/ui/hud-panel';
 
 interface EnergySample {
   timestamp: string;
@@ -111,26 +112,24 @@ export function EnergyDashboard() {
     ? { label: 'Warm', color: 'var(--color-warning)' }
     : { label: 'Hot', color: 'var(--color-error)' };
 
+  const header = (
+    <HudPanelHeader icon={<Zap size={12} style={{ color: 'var(--color-accent)' }} />} title="Energy Monitoring" />
+  );
+
   if (error || !energy) {
     return (
-      <div className="hud-panel p-6">
-        <h3 className="hud-label flex items-center gap-2 mb-4">
-          <Zap size={12} style={{ color: 'var(--color-accent)' }} />
-          Energy Monitoring
-        </h3>
+      <HudPanel tone="quiet">
+        {header}
         <div className="h-48 flex items-center justify-center text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
           <span className="hud-mono">{error || 'awaiting telemetry stream…'}</span>
         </div>
-      </div>
+      </HudPanel>
     );
   }
 
   return (
-    <div className="hud-panel p-6">
-      <h3 className="hud-label flex items-center gap-2 mb-4">
-        <Zap size={12} style={{ color: 'var(--color-accent)' }} />
-        Energy Monitoring
-      </h3>
+    <HudPanel tone="quiet">
+      {header}
 
       <div className="grid grid-cols-2 gap-3 mb-4">
         <StatCard
@@ -190,7 +189,7 @@ export function EnergyDashboard() {
           </ResponsiveContainer>
         </div>
       )}
-    </div>
+    </HudPanel>
   );
 }
 

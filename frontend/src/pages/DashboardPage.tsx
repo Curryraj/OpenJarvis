@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { fetchVaultStats } from '../lib/api';
 import { listConnectors } from '../lib/connectors-api';
 import { visiblePanels, type PanelSpan } from '../lib/panels';
@@ -8,6 +9,10 @@ const SPAN_CLASS: Record<PanelSpan, string> = {
   1: 'lg:col-span-1',
   2: 'lg:col-span-2',
 };
+
+/** ~45ms/panel — 10 registered panels resolve inside ~600ms end to end. */
+const STAGGER_STEP_S = 0.045;
+const REVEAL_DURATION_S = 0.2;
 
 /**
  * The Hub.
@@ -22,6 +27,11 @@ export function DashboardPage() {
   const stamp = now.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
   const setVaultStats = useAppStore((s) => s.setVaultStats);
   const [connected, setConnected] = useState<string[]>([]);
+  // SphereCanvas.tsx checks the same prefers-reduced-motion media query via a
+  // raw matchMedia listener (a <canvas> render loop, not a React tree, can't
+  // use a hook). This is a React tree, so motion's own equivalent hook is used
+  // instead of re-implementing that listener a second time.
+  const reducedMotion = useReducedMotion();
 
   useEffect(() => {
     fetchVaultStats()
@@ -82,10 +92,20 @@ export function DashboardPage() {
           </p>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {panels.map(({ id, span, Component }) => (
-              <div key={id} className={SPAN_CLASS[span]}>
+            {panels.map(({ id, span, Component }, index) => (
+              <motion.div
+                key={id}
+                className={SPAN_CLASS[span]}
+                initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={
+                  reducedMotion
+                    ? { duration: 0 }
+                    : { duration: REVEAL_DURATION_S, delay: index * STAGGER_STEP_S, ease: 'easeOut' }
+                }
+              >
                 <Component />
-              </div>
+              </motion.div>
             ))}
           </div>
         )}

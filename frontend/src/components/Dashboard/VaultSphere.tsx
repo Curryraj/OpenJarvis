@@ -2,6 +2,7 @@
 import { Orbit } from 'lucide-react';
 import { SphereCanvas, particleCountFor } from '../Mission/SphereCanvas';
 import { useAppStore } from '../../lib/store';
+import { HudPanel, HudPanelHeader } from '@/components/ui/hud-panel';
 
 /**
  * Vault stats beside the particle sphere.
@@ -14,11 +15,8 @@ export function VaultSphere() {
   const nodeCount = vaultStats?.node_count ?? 0;
 
   return (
-    <div className="hud-panel p-6">
-      <h3 className="hud-label flex items-center gap-2 mb-4">
-        <Orbit size={12} style={{ color: 'var(--color-accent)' }} />
-        Vault
-      </h3>
+    <HudPanel tone="quiet">
+      <HudPanelHeader icon={<Orbit size={12} style={{ color: 'var(--color-accent)' }} />} title="Vault" />
       <div className="flex items-center gap-8">
         <SphereCanvas count={particleCountFor(nodeCount)} />
         <div className="flex flex-col gap-4">
@@ -44,6 +42,6 @@ export function VaultSphere() {
           </div>
         </div>
       </div>
-    </div>
+    </HudPanel>
   );
 }

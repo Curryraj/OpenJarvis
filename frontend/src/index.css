@@ -93,10 +93,13 @@
   }
 
   .dark {
-    --color-bg: #06070b;
-    --color-bg-secondary: #10131a;
-    --color-bg-tertiary: #171b24;
-    --color-surface: #10131a;
+    /* zoeyos.com reference (2026-08-05 update): neutral black, R≈G≈B, no
+     * blue/navy cast — was #06070b..#171b24, visibly blue-tinted as it
+     * lightened. See ~/.claude/plans/yeah-pull-up-the-iterative-flask.md. */
+    --color-bg: #0a0a0c;
+    --color-bg-secondary: #131316;
+    --color-bg-tertiary: #1c1c20;
+    --color-surface: #131316;
     --color-sidebar: rgba(10, 12, 18, 0.74);
     --color-border: rgba(255, 255, 255, 0.09);
     --color-border-subtle: rgba(255, 255, 255, 0.05);
@@ -108,11 +111,14 @@
 
     /* Action orange, from reference 1 — the accent is what you act on (its
      * checked checkbox), not decoration. Replaces a magenta that appeared in
-     * none of the references. */
-    --color-accent: #f97316;
-    --color-accent-hover: #fb923c;
-    --color-accent-subtle: rgba(249, 115, 22, 0.12);
-    --color-accent-glow: rgba(249, 115, 22, 0.28);
+     * none of the references.
+     * zoeyos.com reference (2026-08-05 update): shifted redder to the site's
+     * own observed accent/hover pair. Same hue family, single token,
+     * cascades to every consumer automatically. */
+    --color-accent: #ff6d00;
+    --color-accent-hover: #ff8c42;
+    --color-accent-subtle: rgba(255, 109, 0, 0.12);
+    --color-accent-glow: rgba(255, 109, 0, 0.28);
 
     --color-accent-amber: #f5a524;
     --color-accent-amber-hover: #fbbf24;
@@ -132,6 +138,10 @@
     --color-sphere-core: #2f6bff;
     --color-sphere-mid: #b445ff;
     --color-sphere-edge: #22d3ee;
+    /* Own glow, decoupled from --color-accent-glow (orange) for the same
+     * reason the core/mid/edge stops are decoupled — an orange halo around a
+     * blue->magenta->cyan object read wrong. Used by SphereCanvas.tsx. */
+    --color-sphere-glow: rgba(180, 69, 255, 0.28);
 
     /* Inverted card, from reference 3 — cream on dark, the highest-contrast
      * moment in that image, reserved for findings worth reading. */
@@ -157,10 +167,13 @@
 
   @media (prefers-color-scheme: dark) {
     :root:not(.light) {
-      --color-bg: #06070b;
-      --color-bg-secondary: #10131a;
-      --color-bg-tertiary: #171b24;
-      --color-surface: #10131a;
+      /* Kept in sync with the .dark block above by convention — see the
+       * comments there for why each value changed (zoeyos.com reference,
+       * 2026-08-05 update). */
+      --color-bg: #0a0a0c;
+      --color-bg-secondary: #131316;
+      --color-bg-tertiary: #1c1c20;
+      --color-surface: #131316;
       --color-sidebar: rgba(10, 12, 18, 0.74);
       --color-border: rgba(255, 255, 255, 0.09);
       --color-border-subtle: rgba(255, 255, 255, 0.05);
@@ -170,10 +183,10 @@
       --color-text-tertiary: #5c5c63;
       --color-text-inverse: #0a0a0b;
 
-      --color-accent: #f97316;
-      --color-accent-hover: #fb923c;
-      --color-accent-subtle: rgba(249, 115, 22, 0.12);
-      --color-accent-glow: rgba(249, 115, 22, 0.28);
+      --color-accent: #ff6d00;
+      --color-accent-hover: #ff8c42;
+      --color-accent-subtle: rgba(255, 109, 0, 0.12);
+      --color-accent-glow: rgba(255, 109, 0, 0.28);
 
       --color-accent-amber: #f5a524;
       --color-accent-amber-hover: #fbbf24;
@@ -190,6 +203,7 @@
       --color-sphere-core: #2f6bff;
       --color-sphere-mid: #b445ff;
       --color-sphere-edge: #22d3ee;
+      --color-sphere-glow: rgba(180, 69, 255, 0.28);
 
       --color-insight-bg: #f5f2ea;
       --color-insight-text: #1a1a17;
@@ -486,6 +500,73 @@
 
   .hud-panel:hover {
     border-color: color-mix(in srgb, var(--color-text) 14%, transparent);
+  }
+
+  /* Quiet tone — the 5 "camp-A" glance tiles (EnergyDashboard,
+   * CostComparison, AgentUsagePanel, VaultSphere, TraceDebugger). They
+   * shouldn't compete at equal weight with the sphere; flatten the surface
+   * gradient to a plain fill and don't brighten the border on hover. */
+  .hud-panel--quiet {
+    background: var(--color-surface);
+  }
+
+  .hud-panel--quiet:hover {
+    border-color: var(--color-border);
+  }
+
+  /* Attention tone — NeedsYou when it has something to say. Loud only then,
+   * quiet (default tone) otherwise. */
+  .hud-panel--attention {
+    background: var(--color-accent-amber-subtle);
+    border-color: var(--color-accent-amber);
+  }
+
+  .hud-panel--attention:hover {
+    border-color: var(--color-accent-amber);
+  }
+
+  /* Bracketed — corner-mark chrome, used exactly once (the Mission ring) so
+   * the sphere reads as the hero. Corners are rendered as 4 real elements by
+   * HudPanel (2 native pseudo-elements can't cover 4 independent corners),
+   * styled here. */
+  .hud-panel--bracketed {
+    position: relative;
+  }
+
+  .hud-panel__corner {
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    pointer-events: none;
+    border: 1px solid color-mix(in srgb, var(--color-accent) 45%, transparent);
+  }
+
+  .hud-panel__corner--tl {
+    top: 8px;
+    left: 8px;
+    border-right: none;
+    border-bottom: none;
+  }
+
+  .hud-panel__corner--tr {
+    top: 8px;
+    right: 8px;
+    border-left: none;
+    border-bottom: none;
+  }
+
+  .hud-panel__corner--bl {
+    bottom: 8px;
+    left: 8px;
+    border-right: none;
+    border-top: none;
+  }
+
+  .hud-panel__corner--br {
+    bottom: 8px;
+    right: 8px;
+    border-left: none;
+    border-top: none;
   }
 
   .data-skeleton {

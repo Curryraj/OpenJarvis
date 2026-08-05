@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { agentColor } from '../../lib/agentHue';
 import { fetchManagedAgents } from '../../lib/api';
 import { ALL_AGENTS, useAgentEvents, type AgentEvent } from '../../lib/useAgentEvents';
+import { HudPanel } from '@/components/ui/hud-panel';
 
 /**
  * What the agents are doing, right now.
@@ -104,13 +105,7 @@ export function LiveActivityFeed() {
   useAgentEvents(ALL_AGENTS, onEvent);
 
   return (
-    <div
-      className="p-3 rounded-lg h-full"
-      style={{
-        background: 'var(--color-bg-secondary)',
-        border: '1px solid var(--color-border)',
-      }}
-    >
+    <HudPanel padding="sm" tone="default" className="h-full">
       <div className="flex items-center justify-between mb-2">
         <h3
           className="text-sm font-semibold"
@@ -118,15 +113,19 @@ export function LiveActivityFeed() {
         >
           Live activity
         </h3>
-        <span
-          className="text-xs"
-          style={{
-            color: 'var(--color-text-tertiary)',
-            fontFamily: 'var(--font-hud)',
-            fontVariantNumeric: 'tabular-nums',
-          }}
-        >
-          {entries.length}
+        <span className="flex items-center gap-1.5">
+          {/* Alive pulse while entries are flowing — built, previously unused. */}
+          {entries.length > 0 && <span className="hud-heartbeat" aria-hidden="true" />}
+          <span
+            className="text-xs"
+            style={{
+              color: 'var(--color-text-tertiary)',
+              fontFamily: 'var(--font-hud)',
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            {entries.length}
+          </span>
         </span>
       </div>
 
@@ -168,6 +167,6 @@ export function LiveActivityFeed() {
           ))}
         </ul>
       )}
-    </div>
+    </HudPanel>
   );
 }
