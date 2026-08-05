@@ -614,8 +614,16 @@ class AgentExecutor:
         if pending:
             user_msgs = "\n".join(f"User: {m['content']}" for m in pending)
             input_text = f"{input_text}\n\nNew instructions:\n{user_msgs}"
-            for m in pending:
-                self._manager.mark_message_delivered(m["id"])
+            # NB: messages are marked delivered only after agent_instance.run()
+            # below actually succeeds, not here. ``_run_with_retries`` calls
+            # this method again (same ``agent``, fresh DB read of pending) on
+            # RetryableError; marking delivered up front means a transient
+            # failure on attempt 1 (e.g. an HTTP 429 from the inference
+            # engine) would make attempt 2 see zero pending messages and run
+            # "blind" on stale summary_memory alone -- silently discarding
+            # whatever the user actually asked. Reproduced live: a 429 on
+            # attempt 1 of ``jarvis agents ask Researcher "..."`` caused
+            # attempts 2 and 3 to run with no trace of the question at all.
             logger.info(
                 "Agent %s: delivering %d pending message(s)",
                 agent["name"],
@@ -709,6 +717,14 @@ class AgentExecutor:
                 agent["name"],
             )
             result = agent_instance.run(input_text, context=agent_ctx)
+
+        # Only now -- after agent_instance.run() has actually returned
+        # without raising -- do we consume the pending messages. See the
+        # comment above where ``pending`` was read: marking delivered any
+        # earlier would drop the user's question on a retried attempt.
+        if pending:
+            for m in pending:
+                self._manager.mark_message_delivered(m["id"])
 
         _elapsed = time.time() - _t0
         self._log_learning_event(

@@ -866,6 +866,23 @@ def ask(agent_id, message, auto_approve, verbose):
     # message we just queued is consumed as this tick's input, so the user
     # sees the agent's searches/tool calls instead of an apparent hang.
     _run_tick_with_live_trace(executor, agent_id, console, verbose=verbose)
+
+    # A tick that exhausts its retries (AgentExecutor._finalize_tick) sets
+    # status to "error"/"needs_attention" and writes an "ERROR: ..." detail
+    # into summary_memory, but does NOT store a new agent_to_user message —
+    # store_agent_response only runs on the success path. Without this check,
+    # falling straight through to "newest agent_to_user message" below would
+    # silently redisplay whatever the agent's last *successful* answer
+    # happened to be, with no indication this tick failed. Reproduced live:
+    # a Node.js version question hit an HTTP 429 on every retry and the CLI
+    # printed an old, unrelated answer about the user's financial-planning
+    # vault notes as if it were the response to the question just asked.
+    updated = manager.get_agent(agent_id)
+    if updated and updated.get("status") in ("error", "needs_attention"):
+        detail = (updated.get("summary_memory") or "").strip()
+        console.print(f"\n[bold red]Agent tick failed:[/bold red] {detail}")
+        return
+
     msgs = manager.list_messages(agent_id)
     # list_messages returns newest-first, so responses[0] is this tick's reply.
     responses = [m for m in msgs if m["direction"] == "agent_to_user"]
