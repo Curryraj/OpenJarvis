@@ -371,27 +371,39 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     # ``engine.generate()``) both make blocking upstream calls; run them in a
     # worker thread so a slow/wedged non-streaming request can't stall the
     # event loop and every other concurrent request with it.
-    if agent is not None and not request_body.tools:
-        response = await asyncio.to_thread(
-            _handle_agent,
-            agent,
-            model,
-            request_body,
-            complexity_info,
-            trace_store=getattr(request.app.state, "trace_store", None),
-            bus=getattr(request.app.state, "bus", None),
-        )
-    else:
-        bus = getattr(request.app.state, "bus", None)
-        response = await asyncio.to_thread(
-            _handle_direct,
-            engine,
-            model,
-            request_body,
-            bus=bus,
-            complexity_info=complexity_info,
-            app_config=config,
-        )
+    #
+    # Both can raise EngineConnectionError (unreachable engine, no usable
+    # provider key, rate-limited, etc.) — the streaming path already turns
+    # this into a visible error chunk (see _handle_stream's except block);
+    # this path previously let it propagate all the way to FastAPI's default
+    # handler, which returns a bare "Internal Server Error" with no detail.
+    # Surface the real message instead, same as streaming does.
+    from openjarvis.engine._base import EngineConnectionError
+
+    try:
+        if agent is not None and not request_body.tools:
+            response = await asyncio.to_thread(
+                _handle_agent,
+                agent,
+                model,
+                request_body,
+                complexity_info,
+                trace_store=getattr(request.app.state, "trace_store", None),
+                bus=getattr(request.app.state, "bus", None),
+            )
+        else:
+            bus = getattr(request.app.state, "bus", None)
+            response = await asyncio.to_thread(
+                _handle_direct,
+                engine,
+                model,
+                request_body,
+                bus=bus,
+                complexity_info=complexity_info,
+                app_config=config,
+            )
+    except EngineConnectionError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     # Hand the completed exchange to the background memory service.
     _remember_exchange(

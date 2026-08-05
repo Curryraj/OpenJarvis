@@ -98,6 +98,58 @@ class _SpyMemoryService:
         pass
 
 
+class TestNonStreamingEngineErrorSurfacing:
+    """A failed non-streaming generate() must surface its real message,
+    not a bare 500 with no detail (the streaming path already does this
+    correctly via an error content-chunk; the non-streaming path had no
+    handling at all — see EngineConnectionError above _handle_direct/
+    _handle_agent's unguarded calls in chat_completions)."""
+
+    def test_direct_path_surfaces_engine_connection_error(self):
+        from openjarvis.engine._base import EngineConnectionError
+
+        engine = _make_engine()
+        engine.generate.side_effect = EngineConnectionError(
+            "lmstudio engine at http://localhost:3001 returned HTTP 503: "
+            "no usable provider key"
+        )
+        app = create_app(engine, "test-model", config=_test_config())
+        client = TestClient(app)
+
+        resp = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "hi"}],
+                "stream": False,
+            },
+        )
+
+        assert resp.status_code != 500
+        assert "no usable provider key" in resp.json()["detail"]
+
+    def test_agent_path_surfaces_engine_connection_error(self):
+        from openjarvis.engine._base import EngineConnectionError
+
+        engine = _make_engine()
+        agent = _make_agent()
+        agent.run.side_effect = EngineConnectionError("engine unreachable at test-host")
+        app = create_app(engine, "test-model", agent=agent, config=_test_config())
+        client = TestClient(app)
+
+        resp = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "hi"}],
+                "stream": False,
+            },
+        )
+
+        assert resp.status_code != 500
+        assert "engine unreachable at test-host" in resp.json()["detail"]
+
+
 class TestMemoryServiceWiring:
     def test_non_streaming_completion_feeds_memory(self):
         engine = _make_engine(content="remembered reply")
