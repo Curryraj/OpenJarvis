@@ -15,7 +15,7 @@ debugging notes below are historical and describe behavior on the old engine, no
 |---|---|---|---|---|
 | **CEO** | `orchestrator` | Delegates & assigns — reads a request, picks the right agent, hands off, combines results. **Real delegation**, wired 2026-07-13 via `delegate_to_agent` (see below). **Fixed 2026-07-13:** root cause of unreliable/empty responses was `instruction` being embedded as text in the USER turn instead of the SYSTEM message — with tools attached, qwen2.5:7b/Ollama returned genuinely empty messages (no content, no tool_calls) 100% of the time with that layout, 0% with the identical text as a proper system message. Fixed in `executor.py` — see "Instruction routing fix" below. Verified 3/3 on previously-100%-failing prompts, including real Coder delegation with actual code execution. | `delegate_to_agent`, `memory_search` | idle |
 | **second-brain** | `monitor_operative` | Owns the daily knowledge digest; retrieves from your notes + captured facts. **Changed 2026-07-13:** no longer relies on blind auto-injected memory context (see "Memory: on-demand, not auto-injected" below) — now calls `memory_search` itself. | `memory_search` | idle |
-| **Researcher** | `deep_research` | Digs your notes + the live web, writes a researched summary. **Changed 2026-07-20:** system-prompt override added — see "Researcher system-prompt override" below. | `web_search` (primary) + **Playwright browser** (navigate, snapshot, click, find, screenshot) + `memory_search`, `think` | ⚠️ **known bug found 2026-08-05, under investigation** — `jarvis agents ask Researcher "..."` answered an unrelated question with stale personal vault content instead of the actual query; root cause not yet confirmed (candidates: the pending-message queue not reaching the tick's input_text for this agent type specifically). Don't trust Researcher answers via `agents ask` until this is resolved. |
+| **Researcher** | `deep_research` | Digs your notes + the live web, writes a researched summary. **Changed 2026-07-20:** system-prompt override added — see "Researcher system-prompt override" below. **Fixed 2026-08-05:** two compounding bugs (not deep_research-specific — affects every agent type, just surfaced here first) caused `jarvis agents ask` to silently show a stale unrelated answer on a retry instead of the real one or a failure. See "Retry-loses-message + stale-answer-display fix" below. | `web_search` (primary) + **Playwright browser** (navigate, snapshot, click, find, screenshot) + `memory_search`, `think` | idle — fix verified live (real `web_search` calls now fire; failures show a real error instead of stale content). Note: FreeLLMAPI's only configured provider (Groq, `gpt-oss-120b`) hits real rate limits under retries — add more provider keys for actual resilience. |
 | **Coder** | `orchestrator` | Writes, edits, and runs code. Sandboxed to the project dir + `~/.openjarvis/workspace/`. Note: **not** `native_react` — that type's regex-based Thought/Action parsing was unreliable with qwen2.5:7b in testing (silent hallucinated "success" with no tool call on ~1/4 runs); `orchestrator`'s native function-calling mode (same mechanism Researcher uses) was reliable across 3/3 verified runs. | `file_read`, `file_write`, `apply_patch`, `shell_exec`, `code_interpreter`, `repl`, `think`, `memory_search` | idle — verified: write, run, read-modify-write, `git status` via shell_exec, all correct |
 | **Assistant** | `simple` | Fast one-shot Q&A, no tools. | — | idle — verified |
 | **Monitor** | `monitor_operative` | Watches OpenJarvis's own git log for new commits since its last check. **Dedup fixed 2026-07-13** — see "Monitor dedup fix" below. Checkpoint is now a plain file (`~/.openjarvis/monitor_last_commit.txt`) + a real `git log <hash>..HEAD` range diff, not the shared FAISS store. | `shell_exec`, `think` | idle — dedup mechanism verified correct across 6 trials |
@@ -377,6 +377,45 @@ that did was reverted during the fabrication investigation, and once exemplar #1
 Researcher began reaching gov.uk and HESA on its own anyway. Re-adding domain guidance is an open
 option, deliberately left untested rather than layering unproven complexity onto a just-stabilised
 agent. `include_domains` remains available for direct/manual calls regardless.
+
+## Retry-loses-message + stale-answer-display fix (2026-08-05)
+
+Found via `jarvis agents ask Researcher "Search the web for the current version number of Node.js
+LTS and cite the source."` returning a summary of the user's personal financial-independence notes
+— completely unrelated, with empty citations. Not a Researcher-specific or deep_research-specific
+bug; two compounding defects in the shared `AgentExecutor`/`ask()` path, just never surfaced before
+because CEO/Coder ticks happen to succeed on the first attempt.
+
+**Bug A** (`executor.py`): a pending message was marked delivered immediately after being read, not
+after a successful `agent_instance.run()`. `_run_with_retries` (`_MAX_RETRIES = 3`) retries on
+failure — e.g. a 429 from the inference backend — but by attempt 2 the pending queue was already
+empty, so the retry ran blind on stale `summary_memory` alone, with the user's actual question
+silently dropped.
+
+**Bug B** (`agent_cmd.py`'s `ask()`): when all retries are exhausted, the tick correctly records an
+error status but writes no new `agent_to_user` message. `ask()` had no check for this and
+unconditionally displayed the newest `agent_to_user` message via `list_messages` — which could be a
+real answer to an *earlier, unrelated* question (in this case, a 2026-07-29 vault-search reply),
+redisplayed as if it answered the new one.
+
+Root-caused by reading the **unsliced** `agent_learning_log.description` (not the truncated display
+form) — attempt 1's actual prompt DID contain the real question, and failed with a genuine
+`HTTP 429` from FreeLLMAPI/Groq (`gpt-oss-120b`'s only configured provider). Confirmed via the
+learning log, not guessed.
+
+**Fix:** `mark_message_delivered` moved to after a successful run; `ask()` now checks the agent's
+post-tick status and prints a real `Agent tick failed: ...` message instead of falling through to
+stale content. Tests: `tests/agents/test_pending_message_retry.py`,
+`tests/cli/test_ask_stale_response.py`.
+
+**Verified live:** the tool trace now shows genuine `web_search` calls for the Node.js question
+(previously touched nothing Node-related); a real failure message prints when the rate limit hits,
+instead of stale content. CEO/Coder regression-checked, still correct.
+
+**Not fixed, just no longer masked:** FreeLLMAPI's only working provider (Groq) has a real rate
+limit (8000 TPM, daily quota) that this session hit directly. Since only one provider key is
+configured, there's no fallover — adding more provider keys on the FreeLLMAPI dashboard is what
+actually fixes *that*, not a code change here.
 
 ## Bench (available to activate)
 
